@@ -45,6 +45,12 @@ pnpm start
 pnpm dev
 ```
 
+打包 Windows 便携版（输出至 `dist/SubscreenAssistant-*-win-x64-portable.zip`）：
+
+```powershell
+pnpm pack:portable
+```
+
 ## 目录结构
 
 ```text

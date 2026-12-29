@@ -1,0 +1,24 @@
+appId: com.reve0221.subscreen-assistant
+productName: SubscreenAssistant
+copyright: Copyright © 2026 Reve0221
+electronDist: node_modules/electron/dist
+directories:
+  output: dist
+  buildResources: assets
+files:
+  - out/**/*
+  - package.json
+  - "!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}"
+  - "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples}"
+  - "!**/node_modules/*.d.ts"
+  - "!**/node_modules/.bin"
+asar: true
+asarUnpack:
+  - "**/koffi/**"
+win:
+  signAndEditExecutable: false
+  target:
+    - target: zip
+      arch:
+        - x64
+artifactName: ${productName}-${version}-win-${arch}-portable.${ext}

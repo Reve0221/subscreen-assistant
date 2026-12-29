@@ -293,7 +293,7 @@ function start(): void {
       }
       const sender = new URL(event.senderFrame.url)
       if (sender.origin !== expected.origin || sender.protocol !== expected.protocol ||
-        (!devUrl && sender.pathname !== expected.pathname)) throw new Error('页面来源不匹配')
+        (!devUrl && sender.pathname.toLowerCase() !== expected.pathname.toLowerCase())) throw new Error('页面来源不匹配')
       return Reflect.apply(handler, undefined, args)
     })
   }

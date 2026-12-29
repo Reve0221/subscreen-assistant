@@ -9,7 +9,8 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "start": "node scripts/launch.mjs"
+    "start": "node scripts/launch.mjs",
+    "pack:portable": "electron-vite build && electron-builder --win zip --config electron-builder.yml"
   },
   "dependencies": {
     "koffi": "^2.9.2",
@@ -25,6 +26,7 @@
     "@types/ws": "^8.5.13",
     "@vitejs/plugin-react": "^4.3.4",
     "electron": "^33.3.1",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^2.3.0",
     "typescript": "^5.7.2",
     "vite": "^5.4.11"
