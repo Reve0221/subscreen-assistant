@@ -5,6 +5,7 @@ import type {
   DockState,
   DockTargetKind,
   PhysicalRect,
+  QqDualSplit,
   ShellState,
   WindowCandidate
 } from '../../shared/contracts'
@@ -22,7 +23,7 @@ interface WindowSnapshot {
   wasTopMost: boolean
 }
 
-type Slot = 'right' | 'agent'
+type Slot = 'right' | 'secondary' | 'agent'
 interface Overflow {
   action: 'warn' | 'detached'
   message: string
@@ -91,24 +92,31 @@ export class DockManager {
   private snapshots = new Map<string, WindowSnapshot>()
   private promotedPopups = new Map<string, number>() // hwnd -> pid for QQ/Agent child popups (image viewer, chat history, etc.)
   private rightRevision = 0
+  private secondaryRevision = 0
   private agentRevision = 0
   private followTimer?: NodeJS.Timeout
   private lastRightFrame: PhysicalRect | null = null
+  private lastSecondaryFrame: PhysicalRect | null = null
   private lastAgentFrame: PhysicalRect | null = null
   private lastAgentHwnd: string | null = null
   private userReleasedQq = false
   private profile?: LayoutProfile
   private displacedRight: { kind: 'qq' | 'pip'; hwnd: string } | null = null
+  private displacedSecondaryQq: string | null = null
   private overflow: Partial<Record<Slot, Overflow>> = {}
   private state: DockState = {
     mode: 'qq',
     attachedKind: null,
     attachedWindow: null,
+    secondaryQqWindow: null,
     agentWindow: null,
     hasSnapshot: false,
     slotRectDip: null,
+    secondarySlotRectDip: null,
     agentSlotRectDip: null,
     autoSnapQq: true,
+    qqDualMode: false,
+    qqDualSplit: 'top-bottom',
     overflowAction: 'none',
     lastMessage: null,
     lastError: null,
@@ -173,9 +181,9 @@ export class DockManager {
   }
 
   private update(patch: Partial<DockState>): DockState {
-    // Both moves can finish independently. A successful move must not hide the other slot's error.
-    const { right, agent } = this.overflow
-    const issue = agent?.action === 'detached' ? agent : right ?? agent
+    // Moves can finish independently. A successful move must not hide another slot's error.
+    const { right, secondary, agent } = this.overflow
+    const issue = [agent, right, secondary].find(o => o?.action === 'detached') ?? right ?? secondary ?? agent
     this.state = {
       ...this.state,
       lastMessage: null,
@@ -190,7 +198,7 @@ export class DockManager {
   }
 
   private ensureFollowTimer(): void {
-    const active = Boolean(this.state.attachedWindow || this.state.agentWindow)
+    const active = Boolean(this.state.attachedWindow || this.state.secondaryQqWindow || this.state.agentWindow)
     if (active && !this.followTimer) {
       this.followTimer = setInterval(() => this.follow(), 200)
     } else if (!active && this.followTimer) {
@@ -215,12 +223,13 @@ export class DockManager {
   private collectAuxiliaryPopups(): string[] {
     const topMost = this.win.isAlwaysOnTop()
     if (!topMost) return []
-    const qqDocked = this.state.attachedKind === 'qq' ? this.state.attachedWindow : null
+    const qqDocked = (this.state.attachedKind === 'qq' ? this.state.attachedWindow : null) || this.state.secondaryQqWindow
     const agentDocked = this.state.agentWindow
     if (!qqDocked && !agentDocked) return []
 
     const dockedHwnds = new Set<string>()
     if (this.state.attachedWindow) dockedHwnds.add(this.state.attachedWindow.hwnd)
+    if (this.state.secondaryQqWindow) dockedHwnds.add(this.state.secondaryQqWindow.hwnd)
     if (agentDocked) dockedHwnds.add(agentDocked.hwnd)
 
     const livePopups: string[] = []
@@ -305,29 +314,52 @@ export class DockManager {
   }
 
   private displaceRight(): void {
-    const { attachedKind: kind, attachedWindow: w } = this.state
-    if (!kind || !w) return
-    this.displacedRight = { kind, hwnd: w.hwnd }
-    this.detachRight(true)
+    const { attachedKind: kind, attachedWindow: w, secondaryQqWindow: sw } = this.state
+    if (kind && w) {
+      this.displacedRight = { kind, hwnd: w.hwnd }
+      this.detachRight(true)
+    }
+    if (sw) {
+      this.displacedSecondaryQq = sw.hwnd
+      this.detachSecondary(true)
+    }
   }
 
   private resumeDisplacedRight(): boolean {
+    let resumed = false
     const displaced = this.displacedRight
-    if (!displaced || this.state.attachedWindow) return false
-    this.displacedRight = null
-    const { kind, hwnd } = displaced
-    const snapshot = this.snapshots.get(hwnd)
-    if (!snapshot || win32.windowPid(hwnd) !== snapshot.pid) {
-      this.snapshots.delete(hwnd)
-      this.persist()
-      return false
+    if (displaced && !this.state.attachedWindow) {
+      this.displacedRight = null
+      const { kind, hwnd } = displaced
+      const snapshot = this.snapshots.get(hwnd)
+      if (!snapshot || win32.windowPid(hwnd) !== snapshot.pid) {
+        this.snapshots.delete(hwnd)
+        this.persist()
+      } else {
+        const w = win32.enumTopLevelWindows().find(c => c.hwnd === hwnd && c.pid === snapshot.pid)
+        if (w && w.executable === snapshot.executable) {
+          this.state = { ...this.state, attachedKind: kind, attachedWindow: { ...w, kind } }
+          resumed = true
+        }
+      }
     }
-    // A minimized PiP may no longer match discovery's size or topmost filters.
-    const w = win32.enumTopLevelWindows().find(c => c.hwnd === hwnd && c.pid === snapshot.pid)
-    if (!w || w.executable !== snapshot.executable) return false
-    this.state = { ...this.state, attachedKind: kind, attachedWindow: { ...w, kind } }
-    this.ensureFollowTimer()
-    return true
+    const displacedSec = this.displacedSecondaryQq
+    if (displacedSec && !this.state.secondaryQqWindow && this.state.qqDualMode) {
+      this.displacedSecondaryQq = null
+      const snapshot = this.snapshots.get(displacedSec)
+      if (!snapshot || win32.windowPid(displacedSec) !== snapshot.pid) {
+        this.snapshots.delete(displacedSec)
+        this.persist()
+      } else {
+        const w = win32.enumTopLevelWindows().find(c => c.hwnd === displacedSec && c.pid === snapshot.pid)
+        if (w && w.executable === snapshot.executable) {
+          this.state = { ...this.state, secondaryQqWindow: { ...w, kind: 'qq' } }
+          resumed = true
+        }
+      }
+    }
+    if (resumed) this.ensureFollowTimer()
+    return resumed
   }
 
   private detachRight(minimize: boolean): string {
@@ -340,7 +372,9 @@ export class DockManager {
     if (w && win32.windowPid(w.hwnd) === w.pid) {
       const original = this.snapshots.get(w.hwnd)
       if (original) win32.raiseWindow(w.hwnd, original.wasTopMost)
-      if (/^qq\.exe$/i.test(w.executable)) this.clearPromotedPopups('qq.exe')
+      if (/^qq\.exe$/i.test(w.executable) && !this.state.secondaryQqWindow) {
+        this.clearPromotedPopups('qq.exe')
+      }
       if (minimize && win32.minimizeWindow(w.hwnd)) {
         this.ensureFollowTimer()
         return title + ' 已最小化并解锁'
@@ -348,6 +382,27 @@ export class DockManager {
     }
     this.ensureFollowTimer()
     return title + ' 已解锁，可自由拖动'
+  }
+
+  private detachSecondary(minimize: boolean): string {
+    ++this.secondaryRevision
+    delete this.overflow.secondary
+    this.lastSecondaryFrame = null
+    const w = this.state.secondaryQqWindow
+    this.state = { ...this.state, secondaryQqWindow: null }
+    if (w && win32.windowPid(w.hwnd) === w.pid) {
+      const original = this.snapshots.get(w.hwnd)
+      if (original) win32.raiseWindow(w.hwnd, original.wasTopMost)
+      if (this.state.attachedKind !== 'qq') {
+        this.clearPromotedPopups('qq.exe')
+      }
+      if (minimize && win32.minimizeWindow(w.hwnd)) {
+        this.ensureFollowTimer()
+        return 'QQ 窗口 2 已最小化并解锁'
+      }
+    }
+    this.ensureFollowTimer()
+    return 'QQ 窗口 2 已解锁，可自由拖动'
   }
 
   private detachAgent(action: 'release' | 'collapse'): string {
@@ -371,13 +426,158 @@ export class DockManager {
 
   private finishAgent(action: 'release' | 'collapse'): string {
     const message = this.detachAgent(action)
-    if (this.resumeDisplacedRight()) void this.realignRight()
+    if (this.resumeDisplacedRight()) {
+      void this.realignRight()
+      void this.realignSecondary()
+    }
     return message
   }
 
   release(): DockState {
     if (this.state.attachedKind === 'qq') this.userReleasedQq = true
     return this.update({ lastMessage: this.detachRight(false) })
+  }
+
+  releaseSecondaryQq(): DockState {
+    return this.update({ lastMessage: this.detachSecondary(false) })
+  }
+
+  setQqDualMode(enabled: boolean): DockState {
+    const next = Boolean(enabled)
+    if (next && this.agentOccupiesPrimary) {
+      return this.update({ lastError: '请先收起占用主槽位的 AI Agent 窗口' })
+    }
+    if (next === this.state.qqDualMode && (!next || this.state.mode === 'qq')) {
+      return this.state
+    }
+    if (next) {
+      this.userReleasedQq = false
+      if (this.state.mode !== 'qq' && this.state.attachedWindow) {
+        this.detachRight(true)
+      }
+      const state = this.update({
+        mode: 'qq',
+        qqDualMode: true,
+        lastMessage: '已开启 QQ 双开分屏模式'
+      })
+      setTimeout(() => {
+        if (!this.state.qqDualMode || this.state.mode !== 'qq') return
+        if (!this.state.attachedWindow && this.state.slotRectDip) {
+          void this.tryAutoSnapQq()
+        }
+        if (!this.state.secondaryQqWindow && this.state.secondarySlotRectDip) {
+          void this.tryAutoSnapSecondaryQq()
+        }
+      }, 90)
+      return state
+    }
+    this.displacedSecondaryQq = null
+    this.detachSecondary(false)
+    return this.update({
+      qqDualMode: false,
+      secondarySlotRectDip: null,
+      lastMessage: '已退出 QQ 双开模式，恢复单窗口显示'
+    })
+  }
+
+  setQqDualSplit(split: QqDualSplit): DockState {
+    if (split !== 'top-bottom' && split !== 'left-right') return this.state
+    if (this.state.qqDualSplit === split) return this.state
+    return this.update({
+      qqDualSplit: split,
+      lastMessage: split === 'top-bottom' ? 'QQ 双开已切换为上下平分' : 'QQ 双开已切换为左右平分'
+    })
+  }
+
+  swapQqSlots(): DockState {
+    const primary = this.state.attachedKind === 'qq' ? this.state.attachedWindow : null
+    const secondary = this.state.secondaryQqWindow
+    if (!primary && !secondary) return this.state
+    const prevRightFrame = this.lastRightFrame
+    const prevSecFrame = this.lastSecondaryFrame
+    const prevRightOverflow = this.overflow.right
+    const prevSecOverflow = this.overflow.secondary
+    this.lastRightFrame = prevSecFrame
+    this.lastSecondaryFrame = prevRightFrame
+    if (prevSecOverflow) this.overflow.right = prevSecOverflow
+    else delete this.overflow.right
+    if (prevRightOverflow) this.overflow.secondary = prevRightOverflow
+    else delete this.overflow.secondary
+    this.state = {
+      ...this.state,
+      attachedKind: secondary ? 'qq' : null,
+      attachedWindow: secondary ? { ...secondary, kind: 'qq' } : null,
+      secondaryQqWindow: primary ? { ...primary, kind: 'qq' } : null
+    }
+    void this.realignRight()
+    void this.realignSecondary()
+    return this.update({ lastMessage: '已互换两个 QQ 窗口位置' })
+  }
+
+  showQq(hwnd?: string): { ok: boolean; error?: string; message?: string } {
+    const dockedHwnds = new Set<string>()
+    if (this.state.attachedKind === 'qq' && this.state.attachedWindow) {
+      dockedHwnds.add(this.state.attachedWindow.hwnd)
+    }
+    if (this.state.secondaryQqWindow) {
+      dockedHwnds.add(this.state.secondaryQqWindow.hwnd)
+    }
+
+    // 1. Prefer visible QQ candidates (when no specific hwnd is requested, prefer an undocked QQ)
+    const visibleList = this.discover('qq')
+    let target = hwnd !== undefined
+      ? visibleList.find(w => w.hwnd === hwnd)
+      : (visibleList.find(w => !dockedHwnds.has(w.hwnd)) ?? visibleList[0])
+
+    // 2. Fallback to hidden / tray-minimized qq.exe windows
+    if (!target) {
+      const allQq = win32
+        .enumTopLevelWindows(false)
+        .filter(w => {
+          if (w.pid === process.pid || !/^qq\.exe$/i.test(w.executable)) return false
+          if (hwnd !== undefined) return w.hwnd === hwnd
+          if (/^(nt)?qq$/i.test(w.title)) return true
+          if (!w.title || /设置|更新|登录|status|tooltip|menu|shadow/i.test(w.title)) return false
+          const norm = w.isMinimized ? win32.getWindowPlacement(w.hwnd)?.rcNormalPosition : null
+          const width = norm ? norm.right - norm.left : w.rectPx.width
+          const height = norm ? norm.bottom - norm.top : w.rectPx.height
+          return width >= 260 && height >= 180
+        })
+        .sort((a, b) => Number(/^(nt)?qq$/i.test(b.title)) - Number(/^(nt)?qq$/i.test(a.title)))
+      target = hwnd !== undefined
+        ? allQq[0]
+        : (allQq.find(w => !dockedHwnds.has(w.hwnd)) ?? allQq[0])
+    }
+
+    if (!target) {
+      return { ok: false, error: '未检测到 QQ 窗口，请先启动 QQ 或从系统托盘打开' }
+    }
+
+    // Check if QQ overlaps our workbench display so we raise it above the TopMost workbench
+    const wbBounds = this.win.isDestroyed() ? null : this.win.getBounds()
+    const onSameDisplay = (() => {
+      if (!wbBounds) return false
+      try {
+        const display = screen.getDisplayMatching(wbBounds)
+        const centerDip = screen.screenToDipPoint({
+          x: Math.round(target.rectPx.x + target.rectPx.width / 2),
+          y: Math.round(target.rectPx.y + target.rectPx.height / 2)
+        })
+        const winDisplay = screen.getDisplayNearestPoint(centerDip)
+        return winDisplay.id === display.id
+      } catch {
+        return false
+      }
+    })()
+
+    const promoteTopMost = onSameDisplay && this.win.isAlwaysOnTop()
+    const ok = win32.showAndFocusWindow(target.hwnd, promoteTopMost)
+    if (!ok) return { ok: false, error: '未能将 QQ 窗口切到前台，请检查权限' }
+    if (promoteTopMost && this.state.attachedWindow?.hwnd !== target.hwnd && this.state.secondaryQqWindow?.hwnd !== target.hwnd) {
+      const wbHwnd = this.getWorkbenchHwnd()
+      if (wbHwnd) win32.stackMultipleAbove([target.hwnd], wbHwnd, true)
+    }
+    return { ok: true, message: `已将 QQ 窗口（${target.title || 'QQ'}）显示到前台` }
   }
 
   releaseAgent(): DockState {
@@ -405,9 +605,25 @@ export class DockManager {
     if (!this.state.autoSnapQq || this.userReleasedQq) return
     if (this.agentOccupiesPrimary) return
     if (this.state.mode !== 'qq' || this.state.attachedWindow || !this.state.slotRectDip) return
-    const candidate = this.discover('qq')[0]
+    const candidate = this.discover('qq').find(w => w.hwnd !== this.state.secondaryQqWindow?.hwnd)
     if (!candidate) return
     await this.attach('qq', candidate.hwnd)
+  }
+
+  private async tryAutoSnapSecondaryQq(): Promise<void> {
+    if (!this.state.autoSnapQq || this.userReleasedQq) return
+    if (this.agentOccupiesPrimary) return
+    if (
+      this.state.mode !== 'qq' ||
+      !this.state.qqDualMode ||
+      this.state.secondaryQqWindow ||
+      !this.state.secondarySlotRectDip
+    ) {
+      return
+    }
+    const candidate = this.discover('qq').find(w => w.hwnd !== this.state.attachedWindow?.hwnd)
+    if (!candidate) return
+    await this.attachSecondaryQq(candidate.hwnd)
   }
 
   setMode(mode: DockState['mode']): DockState {
@@ -417,9 +633,15 @@ export class DockManager {
       return this.update({ lastError: '请先收起占用主槽位的 AI Agent 窗口' })
     }
     const message = this.state.attachedWindow ? this.detachRight(true) : null
+    if (this.state.secondaryQqWindow) {
+      this.detachSecondary(true)
+    }
     const next = this.update({ mode, lastMessage: message })
     if (mode === 'qq' && this.state.autoSnapQq && !this.userReleasedQq) {
-      setTimeout(() => void this.tryAutoSnapQq(), 80)
+      setTimeout(() => {
+        void this.tryAutoSnapQq()
+        if (this.state.qqDualMode) void this.tryAutoSnapSecondaryQq()
+      }, 80)
     }
     return next
   }
@@ -446,6 +668,35 @@ export class DockManager {
       void this.realignRight()
     } else if (!hadRect && this.state.mode === 'qq' && this.state.autoSnapQq && !this.userReleasedQq) {
       void this.tryAutoSnapQq()
+    }
+  }
+
+  updateSecondarySlotRect(rect: DipRect): void {
+    if (
+      rect?.kind !== 'dip' ||
+      ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) ||
+      rect.width < 1 ||
+      rect.height < 1 ||
+      rect.x < 0 ||
+      rect.y < 0 ||
+      rect.x + rect.width > 32768 ||
+      rect.y + rect.height > 32768
+    ) {
+      return
+    }
+    const hadRect = Boolean(this.state.secondarySlotRectDip)
+    if (sameRect(this.state.secondarySlotRectDip, rect)) return
+    this.update({ secondarySlotRectDip: rect })
+    if (this.state.secondaryQqWindow && this.state.qqDualMode) {
+      void this.realignSecondary()
+    } else if (
+      !hadRect &&
+      this.state.mode === 'qq' &&
+      this.state.qqDualMode &&
+      this.state.autoSnapQq &&
+      !this.userReleasedQq
+    ) {
+      void this.tryAutoSnapSecondaryQq()
     }
   }
 
@@ -483,6 +734,12 @@ export class DockManager {
     ) {
       activeHwnds.push(this.state.attachedWindow.hwnd)
     }
+    if (
+      this.state.secondaryQqWindow &&
+      win32.windowPid(this.state.secondaryQqWindow.hwnd) === this.state.secondaryQqWindow.pid
+    ) {
+      activeHwnds.push(this.state.secondaryQqWindow.hwnd)
+    }
     if (!activeHwnds.length) return
     const topMost = this.win.isAlwaysOnTop()
     const wbHwnd = this.getWorkbenchHwnd()
@@ -519,6 +776,20 @@ export class DockManager {
       }
     }
 
+    const sw = this.state.secondaryQqWindow
+    if (sw) {
+      if (win32.windowPid(sw.hwnd) !== sw.pid) {
+        this.detachSecondary(false)
+        this.snapshots.delete(sw.hwnd)
+        this.persist()
+        this.update({ lastError: '第二个 QQ 窗口已关闭' })
+      } else if (this.lastSecondaryFrame && !win32.isMinimized(sw.hwnd)) {
+        if (wbHwnd && !win32.isWindowAbove(sw.hwnd, wbHwnd)) needsRaise = true
+        const frame = win32.getExtendedFrameBounds(sw.hwnd) ?? win32.getWindowRect(sw.hwnd)
+        if (frame && !sameRect(this.lastSecondaryFrame, frame)) void this.realignSecondary()
+      }
+    }
+
     const aw = this.state.agentWindow
     if (aw) {
       if (win32.windowPid(aw.hwnd) !== aw.pid) {
@@ -537,14 +808,17 @@ export class DockManager {
   }
 
   async realign(): Promise<void> {
-    await Promise.all([this.realignRight(), this.realignAgent()])
+    await Promise.all([this.realignRight(), this.realignSecondary(), this.realignAgent()])
   }
 
   private resetOverflowForAttach(slot: Slot): void {
     delete this.overflow[slot]
     // A new attachment dismisses previous detach notices, but not live warnings.
-    const other = slot === 'right' ? 'agent' : 'right'
-    if (this.overflow[other]?.action === 'detached') delete this.overflow[other]
+    for (const key of ['right', 'secondary', 'agent'] as const) {
+      if (key !== slot && this.overflow[key]?.action === 'detached') {
+        delete this.overflow[key]
+      }
+    }
   }
 
   private checkOverflow(slot: Slot, w: WindowCandidate, frame: PhysicalRect, target: PhysicalRect): boolean {
@@ -554,7 +828,7 @@ export class DockManager {
       delete this.overflow[slot]
       return true
     }
-    const title = w.kind === 'other' ? '窗口' : label[w.kind]
+    const title = slot === 'secondary' ? 'QQ 2' : w.kind === 'other' ? '窗口' : label[w.kind]
     const detail = [extraW > 16 && `宽度超出 ${extraW} 像素`, extraH > 16 && `高度超出 ${extraH} 像素`]
       .filter(Boolean).join('，')
     const reason = `${title} 实测最小尺寸 ${frame.width}×${frame.height} 像素超出当前槽位 ${target.width}×${target.height} 像素（${detail}）`
@@ -564,6 +838,7 @@ export class DockManager {
     }
 
     if (slot === 'agent') this.detachAgent('release')
+    else if (slot === 'secondary') this.detachSecondary(false)
     else this.detachRight(false)
     let message = reason + '，已自动取消吸附'
     if (this.restoreSingleWindow(w.hwnd)) {
@@ -574,7 +849,10 @@ export class DockManager {
       message += '，未能恢复原位，请检查窗口状态及权限'
     }
     this.overflow[slot] = { action: 'detached', message }
-    if (slot === 'agent' && this.resumeDisplacedRight()) void this.realignRight()
+    if (slot === 'agent' && this.resumeDisplacedRight()) {
+      void this.realignRight()
+      void this.realignSecondary()
+    }
     this.update({ lastError: message })
     return false
   }
@@ -604,6 +882,35 @@ export class DockManager {
     this.lastRightFrame = frame
     this.update({
       attachedWindow: { ...w, rectPx: win32.getWindowRect(w.hwnd) ?? frame, isMinimized: false }
+    })
+  }
+
+  async realignSecondary(): Promise<void> {
+    const w = this.state.secondaryQqWindow
+    const slot = this.state.secondarySlotRectDip
+    if (!w || !slot || !this.state.qqDualMode || this.win.isDestroyed() || this.win.isMinimized()) return
+    const revision = ++this.secondaryRevision
+    const valid = () => revision === this.secondaryRevision && win32.windowPid(w.hwnd) === w.pid
+    this.lastSecondaryFrame = null
+    if (!valid()) return
+    const target = dipSlotToPhysicalRect(this.win, slot)
+    const topMost = this.win.isAlwaysOnTop() || !!this.snapshots.get(w.hwnd)?.wasTopMost
+    const frame = await win32.moveWindowPhysical(w.hwnd, target, {
+      noActivate: true,
+      topMost,
+      valid
+    })
+    if (revision !== this.secondaryRevision) return
+    if (!frame) {
+      this.detachSecondary(false)
+      this.update({ lastError: 'QQ 窗口 2 已失效或无法移动，请检查窗口权限' })
+      return
+    }
+    if (!this.checkOverflow('secondary', w, frame, target)) return
+    this.raise()
+    this.lastSecondaryFrame = frame
+    this.update({
+      secondaryQqWindow: { ...w, rectPx: win32.getWindowRect(w.hwnd) ?? frame, isMinimized: false }
     })
   }
 
@@ -649,10 +956,15 @@ export class DockManager {
       this.setMode(modeFor[kind])
     }
     if (!this.state.slotRectDip) return fail('等待界面报告槽位大小，请稍后再试')
-    const candidate = this.discover(kind).find(w => hwnd === undefined || w.hwnd === hwnd)
+    const candidate = this.discover(kind).find(w =>
+      hwnd !== undefined ? w.hwnd === hwnd : !(kind === 'qq' && w.hwnd === this.state.secondaryQqWindow?.hwnd)
+    )
     if (!candidate) return fail(kind === 'qq' ? '请先打开 QQ 聊天窗口' : '请先打开浏览器画中画窗口')
     const w = candidate
     if (this.state.agentWindow?.hwnd === w.hwnd) return fail('该窗口已在 AI Agent 区域展开')
+    if (kind === 'qq' && this.state.secondaryQqWindow?.hwnd === w.hwnd) {
+      this.detachSecondary(false)
+    }
     if (win32.windowPid(w.hwnd) !== w.pid) return fail('窗口已失效')
     if (!this.saveSnapshot(w)) return fail('无法保存恢复快照，已取消吸附')
     if (this.state.attachedWindow && this.state.attachedWindow.hwnd !== w.hwnd) {
@@ -668,6 +980,37 @@ export class DockManager {
     return { ok: true, state: this.state, warning: this.overflow.right?.message }
   }
 
+  async attachSecondaryQq(hwnd?: string): Promise<DockResult> {
+    const fail = (error: string): DockResult => ({
+      ok: false,
+      state: this.update({ lastError: error }),
+      error
+    })
+    if (this.agentOccupiesPrimary) return fail('请先收起占用主槽位的 AI Agent 窗口')
+    if (!this.state.qqDualMode) this.setQqDualMode(true)
+    if (!this.state.secondarySlotRectDip) return fail('等待界面报告第二个 QQ 槽位大小，请稍后再试')
+    const candidate = this.discover('qq').find(w =>
+      hwnd !== undefined ? w.hwnd === hwnd : w.hwnd !== this.state.attachedWindow?.hwnd
+    )
+    if (!candidate) return fail('未检测到第二个 QQ 窗口，请再登录或打开一个 QQ 界面')
+    const w = candidate
+    if (this.state.agentWindow?.hwnd === w.hwnd) return fail('该窗口已在 AI Agent 区域展开')
+    if (this.state.attachedWindow?.hwnd === w.hwnd) return fail('该窗口已在 QQ 槽位 1 中吸附')
+    if (win32.windowPid(w.hwnd) !== w.pid) return fail('窗口已失效')
+    if (!this.saveSnapshot(w)) return fail('无法保存恢复快照，已取消吸附')
+    if (this.state.secondaryQqWindow && this.state.secondaryQqWindow.hwnd !== w.hwnd) {
+      this.detachSecondary(true)
+    }
+    this.resetOverflowForAttach('secondary')
+    this.update({ secondaryQqWindow: w, lastMessage: 'QQ 窗口 2 已吸附' })
+    this.ensureFollowTimer()
+    await this.realignSecondary()
+    if (this.state.secondaryQqWindow?.hwnd !== w.hwnd) {
+      return { ok: false, state: this.state, error: this.state.lastError ?? '吸附已取消' }
+    }
+    return { ok: true, state: this.state, warning: this.overflow.secondary?.message }
+  }
+
   async attachAgent(hwnd: string): Promise<DockResult> {
     const fail = (error: string): DockResult => ({
       ok: false,
@@ -675,7 +1018,12 @@ export class DockManager {
       error
     })
     if (!this.agentSlot) return fail('等待界面报告 AI Agent 展开区域大小，请稍后再试')
-    if (this.state.attachedWindow?.hwnd === hwnd || this.displacedRight?.hwnd === hwnd) {
+    if (
+      this.state.attachedWindow?.hwnd === hwnd ||
+      this.state.secondaryQqWindow?.hwnd === hwnd ||
+      this.displacedRight?.hwnd === hwnd ||
+      this.displacedSecondaryQq === hwnd
+    ) {
       return fail('该窗口已用于 QQ 或画中画吸附')
     }
     const w = win32
@@ -703,7 +1051,9 @@ export class DockManager {
   restore(): DockState {
     this.clearPromotedPopups()
     this.displacedRight = null
+    this.displacedSecondaryQq = null
     this.detachRight(false)
+    this.detachSecondary(false)
     this.detachAgent('release')
     if (!this.snapshots.size) return this.update({ lastMessage: '没有待恢复的窗口' })
     const windows = win32.enumTopLevelWindows()

@@ -177,18 +177,28 @@ function start(): void {
         if (Number.isFinite(scale)) settings.uiScale = Math.min(2, Math.max(0.5, scale))
         await applyScale()
         return changed()
+      },
+      quit() {
+        setImmediate(() => app.quit())
       }
     },
     dock: {
       getState: () => dock.getState(),
       setMode: mode => dock.setMode(mode),
       setAutoSnapQq: enabled => dock.setAutoSnapQq(enabled),
+      setQqDualMode: enabled => dock.setQqDualMode(enabled),
+      setQqDualSplit: split => dock.setQqDualSplit(split),
       updateSlotRect: rect => dock.updateSlotRect(rect),
+      updateSecondarySlotRect: rect => dock.updateSecondarySlotRect(rect),
       updateAgentSlotRect: rect => dock.updateAgentSlotRect(rect),
       discover: kind => dock.discover(kind),
       attach: (kind, hwnd) => dock.attach(kind, hwnd),
+      attachSecondaryQq: hwnd => dock.attachSecondaryQq(hwnd),
       attachAgent: hwnd => dock.attachAgent(hwnd),
       release: () => dock.release(),
+      releaseSecondaryQq: () => dock.releaseSecondaryQq(),
+      swapQqSlots: () => dock.swapQqSlots(),
+      showQq: hwnd => dock.showQq(hwnd),
       releaseAgent: () => dock.releaseAgent(),
       collapseAgent: () => dock.collapseAgent(),
       restore: () => dock.restore()
@@ -253,15 +263,23 @@ function start(): void {
     [IPC.SHELL_SET_DIMMED]: handlers.shell.setDimmed,
     [IPC.SHELL_SET_TOUCH_LOCKED]: handlers.shell.setTouchLocked,
     [IPC.SHELL_SET_UI_SCALE]: handlers.shell.setUiScale,
+    [IPC.SHELL_QUIT]: handlers.shell.quit,
     [IPC.DOCK_GET_STATE]: handlers.dock.getState,
     [IPC.DOCK_SET_MODE]: handlers.dock.setMode,
     [IPC.DOCK_SET_AUTO_SNAP_QQ]: handlers.dock.setAutoSnapQq,
+    [IPC.DOCK_SET_QQ_DUAL_MODE]: handlers.dock.setQqDualMode,
+    [IPC.DOCK_SET_QQ_DUAL_SPLIT]: handlers.dock.setQqDualSplit,
     [IPC.DOCK_UPDATE_SLOT_RECT]: handlers.dock.updateSlotRect,
+    [IPC.DOCK_UPDATE_SECONDARY_SLOT_RECT]: handlers.dock.updateSecondarySlotRect,
     [IPC.DOCK_UPDATE_AGENT_SLOT_RECT]: handlers.dock.updateAgentSlotRect,
     [IPC.DOCK_DISCOVER]: handlers.dock.discover,
     [IPC.DOCK_ATTACH]: handlers.dock.attach,
+    [IPC.DOCK_ATTACH_SECONDARY_QQ]: handlers.dock.attachSecondaryQq,
     [IPC.DOCK_ATTACH_AGENT]: handlers.dock.attachAgent,
     [IPC.DOCK_RELEASE]: handlers.dock.release,
+    [IPC.DOCK_RELEASE_SECONDARY_QQ]: handlers.dock.releaseSecondaryQq,
+    [IPC.DOCK_SWAP_QQ_SLOTS]: handlers.dock.swapQqSlots,
+    [IPC.DOCK_SHOW_QQ]: handlers.dock.showQq,
     [IPC.DOCK_RELEASE_AGENT]: handlers.dock.releaseAgent,
     [IPC.DOCK_COLLAPSE_AGENT]: handlers.dock.collapseAgent,
     [IPC.DOCK_RESTORE]: handlers.dock.restore,

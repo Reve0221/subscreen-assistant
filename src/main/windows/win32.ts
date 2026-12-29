@@ -269,10 +269,29 @@ export function focusWindow(hwnd: string): boolean {
     const handle = BigInt(hwnd)
     const pid = windowPid(hwnd)
     if (!pid) return false
-    if (api.iconic(handle)) api.show(handle, 9)
+    if (!api.visible(handle)) api.show(handle, 5) // SW_SHOW
+    if (api.iconic(handle)) api.show(handle, 9) // SW_RESTORE
     if (api.foreground(handle)) return true
     api.allowForeground(pid)
     return !!api.foreground(handle)
+  })
+}
+
+export function showAndFocusWindow(hwnd: string, topMost?: boolean): boolean {
+  return safe(false, api => {
+    const handle = BigInt(hwnd)
+    const pid = windowPid(hwnd)
+    if (!pid) return false
+    if (!api.visible(handle)) api.show(handle, 5) // SW_SHOW
+    if (api.iconic(handle)) api.show(handle, 9) // SW_RESTORE
+    if (topMost) {
+      api.position(handle, -1, 0, 0, 0, 0, NO_MOVE_SIZE | NO_OWNER_ZORDER)
+    } else {
+      api.position(handle, 0, 0, 0, 0, 0, NO_MOVE_SIZE | NO_OWNER_ZORDER)
+    }
+    api.allowForeground(pid)
+    const fg = !!api.foreground(handle)
+    return fg || !!api.visible(handle)
   })
 }
 

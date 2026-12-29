@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Check, KeyRound, Monitor, RefreshCw, Shield, Trash2, X } from 'lucide-react'
+import { Check, KeyRound, Monitor, Power, RefreshCw, Shield, Trash2, X } from 'lucide-react'
 import type {
   AppPreferences,
   DisplayFitMode,
@@ -21,6 +21,7 @@ interface SettingsDrawerProps {
   onSetDisplay: (displayId: number) => void
   onSetFitMode: (mode: DisplayFitMode) => void
   onRestoreAll: () => void
+  onQuit: () => void
 }
 
 export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
@@ -34,12 +35,20 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   onSwitchProvider,
   onSetDisplay,
   onSetFitMode,
-  onRestoreAll
+  onRestoreAll,
+  onQuit
 }) => {
   const [draft, setDraft] = useState<AppPreferences>(preferences)
   const [haUrl, setHaUrl] = useState(homeState.connection.haUrl || preferences.smartHome.haUrl || '')
   const [haToken, setHaToken] = useState('')
   const [saving, setSaving] = useState(false)
+  const [confirmQuit, setConfirmQuit] = useState(false)
+
+  useEffect(() => {
+    if (!confirmQuit) return
+    const timer = window.setTimeout(() => setConfirmQuit(false), 3500)
+    return () => window.clearTimeout(timer)
+  }, [confirmQuit])
 
   useEffect(() => {
     setDraft(preferences)
@@ -377,14 +386,32 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
         </div>
       </div>
 
-      <button
-        className="touch-btn primary"
-        disabled={saving}
-        onClick={() => void handleSavePrefs()}
-      >
-        <Check size={16} />
-        保存设置并应用
-      </button>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button
+          className="touch-btn primary"
+          style={{ flex: 1 }}
+          disabled={saving}
+          onClick={() => void handleSavePrefs()}
+        >
+          <Check size={16} />
+          保存设置并应用
+        </button>
+        <button
+          className={`touch-btn ${confirmQuit ? 'amber' : ''}`}
+          style={{ color: confirmQuit ? undefined : '#fda4af', borderColor: confirmQuit ? undefined : 'rgba(251,113,133,0.35)' }}
+          onClick={() => {
+            if (!confirmQuit) {
+              setConfirmQuit(true)
+              return
+            }
+            onQuit()
+          }}
+          title="退出副屏助手并自动恢复所有吸附窗口"
+        >
+          <Power size={16} />
+          {confirmQuit ? '再点确认退出' : '退出工作台'}
+        </button>
+      </div>
     </div>
   )
 }

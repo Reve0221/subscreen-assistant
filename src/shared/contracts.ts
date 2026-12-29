@@ -60,6 +60,7 @@ export interface ShellState {
 /* ==================== Win32 Dock Manager ==================== */
 
 export type DockTargetKind = 'qq' | 'pip' | 'agent'
+export type QqDualSplit = 'top-bottom' | 'left-right'
 
 export interface WindowCandidate {
   hwnd: string
@@ -78,11 +79,15 @@ export interface DockState {
   mode: 'qq' | 'video'
   attachedKind: 'qq' | 'pip' | null
   attachedWindow: WindowCandidate | null
+  secondaryQqWindow: WindowCandidate | null
   agentWindow: WindowCandidate | null
   hasSnapshot: boolean
   slotRectDip: DipRect | null
+  secondarySlotRectDip: DipRect | null
   agentSlotRectDip: DipRect | null
   autoSnapQq: boolean
+  qqDualMode: boolean
+  qqDualSplit: QqDualSplit
   overflowAction?: 'none' | 'warn' | 'detached'
   lastMessage: string | null
   lastError: string | null
@@ -275,18 +280,26 @@ export const IPC = {
   SHELL_SET_DIMMED: 'shell:set-dimmed',
   SHELL_SET_TOUCH_LOCKED: 'shell:set-touch-locked',
   SHELL_SET_UI_SCALE: 'shell:set-ui-scale',
+  SHELL_QUIT: 'shell:quit',
   SHELL_STATE_CHANGED: 'shell:state-changed',
 
   // Dock
   DOCK_GET_STATE: 'dock:get-state',
   DOCK_SET_MODE: 'dock:set-mode',
   DOCK_SET_AUTO_SNAP_QQ: 'dock:set-auto-snap-qq',
+  DOCK_SET_QQ_DUAL_MODE: 'dock:set-qq-dual-mode',
+  DOCK_SET_QQ_DUAL_SPLIT: 'dock:set-qq-dual-split',
   DOCK_UPDATE_SLOT_RECT: 'dock:update-slot-rect',
+  DOCK_UPDATE_SECONDARY_SLOT_RECT: 'dock:update-secondary-slot-rect',
   DOCK_UPDATE_AGENT_SLOT_RECT: 'dock:update-agent-slot-rect',
   DOCK_DISCOVER: 'dock:discover',
   DOCK_ATTACH: 'dock:attach',
+  DOCK_ATTACH_SECONDARY_QQ: 'dock:attach-secondary-qq',
   DOCK_ATTACH_AGENT: 'dock:attach-agent',
   DOCK_RELEASE: 'dock:release',
+  DOCK_RELEASE_SECONDARY_QQ: 'dock:release-secondary-qq',
+  DOCK_SWAP_QQ_SLOTS: 'dock:swap-qq-slots',
+  DOCK_SHOW_QQ: 'dock:show-qq',
   DOCK_RELEASE_AGENT: 'dock:release-agent',
   DOCK_COLLAPSE_AGENT: 'dock:collapse-agent',
   DOCK_RESTORE: 'dock:restore',
@@ -338,18 +351,26 @@ export interface AssistantApi {
     setDimmed: (value: boolean) => Promise<ShellState>
     setTouchLocked: (value: boolean) => Promise<ShellState>
     setUiScale: (scale: number) => Promise<ShellState>
+    quit: () => Promise<void>
     onStateChanged: (cb: (state: ShellState) => void) => () => void
   }
   dock: {
     getState: () => Promise<DockState>
     setMode: (mode: 'qq' | 'video') => Promise<DockState>
     setAutoSnapQq: (enabled: boolean) => Promise<DockState>
+    setQqDualMode: (enabled: boolean) => Promise<DockState>
+    setQqDualSplit: (split: QqDualSplit) => Promise<DockState>
     updateSlotRect: (rect: DipRect) => Promise<void>
+    updateSecondarySlotRect: (rect: DipRect) => Promise<void>
     updateAgentSlotRect: (rect: DipRect) => Promise<void>
     discover: (kind?: DockTargetKind) => Promise<WindowCandidate[]>
     attach: (kind: 'qq' | 'pip', hwnd?: string) => Promise<DockResult>
+    attachSecondaryQq: (hwnd?: string) => Promise<DockResult>
     attachAgent: (hwnd: string) => Promise<DockResult>
     release: () => Promise<DockState>
+    releaseSecondaryQq: () => Promise<DockState>
+    swapQqSlots: () => Promise<DockState>
+    showQq: (hwnd?: string) => Promise<{ ok: boolean; error?: string; message?: string }>
     releaseAgent: () => Promise<DockState>
     collapseAgent: () => Promise<DockState>
     restore: () => Promise<DockState>

@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import {
+  Columns2,
+  ExternalLink,
   Lock,
   MessageSquare,
   Monitor,
   Moon,
   Pin,
   Play,
+  Power,
   RotateCcw,
   Settings,
   SkipBack,
@@ -27,12 +30,15 @@ interface TelemetryBlockProps {
   onSwitchMode: (mode: 'qq' | 'video') => void
   onDockPrimaryAction: () => void
   onDockRestore: () => void
+  onToggleQqDualMode: () => void
+  onShowQq: () => void
   onMediaCommand: (cmd: MediaCommand) => void
   onToggleDim: () => void
   onToggleAlwaysOnTop: () => void
   onToggleTouchLock: () => void
   onCycleFitMode: () => void
   onOpenSettings: () => void
+  onQuit: () => void
 }
 
 export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
@@ -43,19 +49,37 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
   onSwitchMode,
   onDockPrimaryAction,
   onDockRestore,
+  onToggleQqDualMode,
+  onShowQq,
   onMediaCommand,
   onToggleDim,
   onToggleAlwaysOnTop,
   onToggleTouchLock,
   onCycleFitMode,
-  onOpenSettings
+  onOpenSettings,
+  onQuit
 }) => {
   const [clock, setClock] = useState(() => new Date())
+  const [confirmQuit, setConfirmQuit] = useState(false)
 
   useEffect(() => {
     const timer = window.setInterval(() => setClock(new Date()), 1000)
     return () => window.clearInterval(timer)
   }, [])
+
+  useEffect(() => {
+    if (!confirmQuit) return
+    const timer = window.setTimeout(() => setConfirmQuit(false), 3500)
+    return () => window.clearTimeout(timer)
+  }, [confirmQuit])
+
+  const handleQuitClick = (): void => {
+    if (!confirmQuit) {
+      setConfirmQuit(true)
+      return
+    }
+    onQuit()
+  }
 
   const timeText = useMemo(
     () =>
@@ -75,6 +99,8 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
   const isAttachedCurrent =
     (dock.mode === 'qq' && dock.attachedKind === 'qq') ||
     (dock.mode === 'video' && dock.attachedKind === 'pip')
+  const isAnyQqShown =
+    (dock.mode === 'qq' && dock.attachedKind === 'qq') || Boolean(dock.secondaryQqWindow)
 
   /* ==================== VARIANT 1: SLIM TOPBAR (Compact 58 DIP & Portrait 54 DIP) ==================== */
   if (variant === 'topbar') {
@@ -125,6 +151,30 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
             {isAttachedCurrent ? '解锁' : '吸附'}
           </button>
 
+          {dock.mode === 'qq' && (
+            <button
+              className={`touch-btn compact ${dock.qqDualMode ? 'emerald' : ''}`}
+              style={{ minHeight: 38, padding: '0 9px', fontSize: 12 }}
+              onClick={onToggleQqDualMode}
+              title="将 QQ 槽位平分为两份显示两个不同 QQ 界面"
+            >
+              <Columns2 size={14} />
+              双开
+            </button>
+          )}
+
+          {dock.mode === 'qq' && !isAnyQqShown && (
+            <button
+              className="touch-btn compact amber"
+              style={{ minHeight: 38, padding: '0 9px', fontSize: 12 }}
+              onClick={onShowQq}
+              title="将 QQ 窗口显示到前台"
+            >
+              <ExternalLink size={14} />
+              显示QQ
+            </button>
+          )}
+
           <button
             className="touch-btn compact"
             style={{ minHeight: 38, width: 38, padding: 0 }}
@@ -156,6 +206,22 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
             title="应用与 API 设置"
           >
             <Settings size={14} />
+          </button>
+          <button
+            className={`touch-btn compact ${confirmQuit ? 'amber' : ''}`}
+            style={{
+              minHeight: 38,
+              padding: confirmQuit ? '0 8px' : 0,
+              width: confirmQuit ? 'auto' : 38,
+              fontSize: 12,
+              color: confirmQuit ? undefined : '#fda4af',
+              borderColor: confirmQuit ? undefined : 'rgba(251,113,133,0.35)'
+            }}
+            onClick={handleQuitClick}
+            title="退出副屏助手并恢复所有吸附窗口（双击/再点确认）"
+          >
+            <Power size={14} />
+            {confirmQuit ? '退出?' : null}
           </button>
         </div>
       </header>
@@ -189,6 +255,26 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
             >
               {isAttachedCurrent ? '解锁' : '吸附'}
             </button>
+            {dock.mode === 'qq' && (
+              <button
+                className={`touch-btn compact ${dock.qqDualMode ? 'emerald' : ''}`}
+                style={{ minHeight: 32, padding: '0 7px', fontSize: 11.5 }}
+                onClick={onToggleQqDualMode}
+                title="QQ 双开分屏"
+              >
+                双开
+              </button>
+            )}
+            {dock.mode === 'qq' && !isAnyQqShown && (
+              <button
+                className="touch-btn compact amber"
+                style={{ minHeight: 32, padding: '0 7px', fontSize: 11.5 }}
+                onClick={onShowQq}
+                title="将 QQ 窗口显示到前台"
+              >
+                显示QQ
+              </button>
+            )}
             <button
               className="touch-btn compact"
               style={{ minHeight: 32, width: 32, padding: 0 }}
@@ -213,6 +299,22 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
             >
               <Settings size={13} />
             </button>
+            <button
+              className={`touch-btn compact ${confirmQuit ? 'amber' : ''}`}
+              style={{
+                minHeight: 32,
+                padding: confirmQuit ? '0 6px' : 0,
+                width: confirmQuit ? 'auto' : 32,
+                fontSize: 11.5,
+                color: confirmQuit ? undefined : '#fda4af',
+                borderColor: confirmQuit ? undefined : 'rgba(251,113,133,0.35)'
+              }}
+              onClick={handleQuitClick}
+              title="退出工作台"
+            >
+              <Power size={13} />
+              {confirmQuit ? '退出?' : null}
+            </button>
           </div>
         </div>
       </div>
@@ -226,19 +328,30 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
         <div className="clock-time" style={{ fontSize: 26 }}>
           {timeText}
         </div>
-        <button
-          className="pill"
-          style={{ cursor: 'pointer' }}
-          onClick={onCycleFitMode}
-          title="点击切换 全屏覆盖 / 保留任务栏"
-        >
-          <Monitor size={13} />
-          {currentDisplay
-            ? `${currentDisplay.bounds.width}×${currentDisplay.bounds.height} · ${
-                shell.fitMode === 'fullscreen' ? '全屏' : '工作区'
-              }`
-            : '副屏常驻'}
-        </button>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <button
+            className="pill"
+            style={{ cursor: 'pointer' }}
+            onClick={onCycleFitMode}
+            title="点击切换 全屏覆盖 / 保留任务栏"
+          >
+            <Monitor size={13} />
+            {currentDisplay
+              ? `${currentDisplay.bounds.width}×${currentDisplay.bounds.height} · ${
+                  shell.fitMode === 'fullscreen' ? '全屏' : '工作区'
+                }`
+              : '副屏常驻'}
+          </button>
+          <button
+            className={`pill ${confirmQuit ? 'amber' : 'rose'}`}
+            style={{ cursor: 'pointer' }}
+            onClick={handleQuitClick}
+            title="退出副屏助手并自动恢复所有吸附窗口"
+          >
+            <Power size={12} />
+            {confirmQuit ? '再点退出' : '退出'}
+          </button>
+        </div>
       </div>
 
       <div className="metrics-grid compact">
@@ -363,6 +476,31 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
           <RotateCcw size={15} />
         </button>
       </div>
+
+      {dock.mode === 'qq' && (
+        <div style={{ display: 'flex', gap: 6 }}>
+          <button
+            className={`touch-btn compact ${dock.qqDualMode ? 'emerald' : ''}`}
+            style={{ flex: 1, minHeight: 36, fontSize: 12.5 }}
+            onClick={onToggleQqDualMode}
+            title="将 QQ 区域平分成两份，同时显示两个不同 QQ 窗口"
+          >
+            <Columns2 size={14} />
+            {dock.qqDualMode ? '退出 QQ 双开' : 'QQ 双开分屏'}
+          </button>
+          {!isAnyQqShown && (
+            <button
+              className="touch-btn compact amber"
+              style={{ flex: 1, minHeight: 36, fontSize: 12.5 }}
+              onClick={onShowQq}
+              title="将 QQ 窗口恢复并显示到前台"
+            >
+              <ExternalLink size={14} />
+              显示 QQ
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Media & System Quick Deck */}
       <div className="sys-deck" style={{ gap: 6 }}>

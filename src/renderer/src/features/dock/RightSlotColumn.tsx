@@ -1,14 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
+  ArrowLeftRight,
+  Columns2,
   ExternalLink,
   Magnet,
   PictureInPicture2,
   RefreshCw,
   RotateCcw,
+  Rows2,
   Unlock
 } from 'lucide-react'
-import type { DipRect, DockState, WindowCandidate } from '@shared/contracts'
+import type { DipRect, DockState, QqDualSplit, WindowCandidate } from '@shared/contracts'
 import type { AgentExpandMode } from '@shared/layout'
 
 interface RightSlotColumnProps {
@@ -17,9 +20,16 @@ interface RightSlotColumnProps {
   shortcuts: { qqToggle: string; pipToggle: string; agentToggle: string }
   className?: string
   onSlotRectChange: (rect: DipRect) => void
+  onSecondarySlotRectChange: (rect: DipRect) => void
   onDiscover: (kind: 'qq' | 'pip') => Promise<WindowCandidate[]>
   onAttach: (kind: 'qq' | 'pip', hwnd?: string) => void
+  onAttachSecondaryQq: (hwnd?: string) => void
   onRelease: () => void
+  onReleaseSecondaryQq: () => void
+  onSwapQqSlots: () => void
+  onSetQqDualMode: (enabled: boolean) => void
+  onSetQqDualSplit: (split: QqDualSplit) => void
+  onShowQq: (hwnd?: string) => void
   onRestore: () => void
   onCollapseAgent: () => void
   onReleaseAgent: () => void
@@ -58,15 +68,23 @@ export const RightSlotColumn: React.FC<RightSlotColumnProps> = ({
   shortcuts,
   className = '',
   onSlotRectChange,
+  onSecondarySlotRectChange,
   onDiscover,
   onAttach,
+  onAttachSecondaryQq,
   onRelease,
+  onReleaseSecondaryQq,
+  onSwapQqSlots,
+  onSetQqDualMode,
+  onSetQqDualSplit,
+  onShowQq,
   onRestore,
   onCollapseAgent,
   onReleaseAgent,
   onToggleAutoSnapQq
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null)
+  const secondaryStageRef = useRef<HTMLDivElement | null>(null)
   const [candidates, setCandidates] = useState<WindowCandidate[]>([])
   const [videoSubMode, setVideoSubMode] = useState<'pip' | 'embed'>('pip')
   const [urlInput, setUrlInput] = useState('')
@@ -75,12 +93,17 @@ export const RightSlotColumn: React.FC<RightSlotColumnProps> = ({
 
   const isAgentOccupyingPrimary =
     expandMode === 'replace-primary-slot' && Boolean(dock.agentWindow)
-  const isQqDockedFull = !isAgentOccupyingPrimary && dock.mode === 'qq' && dock.attachedKind === 'qq'
+  const isQqDualActive = !isAgentOccupyingPrimary && dock.mode === 'qq' && dock.qqDualMode
+  const isQqDockedSingleFull =
+    !isAgentOccupyingPrimary && !dock.qqDualMode && dock.mode === 'qq' && dock.attachedKind === 'qq'
   const isAttachedCurrent =
     !isAgentOccupyingPrimary &&
-    (isQqDockedFull || (dock.mode === 'video' && dock.attachedKind === 'pip'))
+    (isQqDockedSingleFull || (dock.mode === 'video' && dock.attachedKind === 'pip'))
+  const isPrimaryQqAttached = dock.mode === 'qq' && dock.attachedKind === 'qq'
+  const isSecondaryQqAttached = Boolean(dock.secondaryQqWindow)
+  const dualAttachedCount = Number(isPrimaryQqAttached) + Number(isSecondaryQqAttached)
 
-  // Continuously report the exact DOM DipRect of the primary slot viewport
+  // Report primary slot viewport DIP rect
   useEffect(() => {
     const el = stageRef.current
     if (!el) return
@@ -107,7 +130,43 @@ export const RightSlotColumn: React.FC<RightSlotColumnProps> = ({
       observer.disconnect()
       window.removeEventListener('resize', report)
     }
-  }, [onSlotRectChange, dock.mode, videoSubMode, isQqDockedFull, isAgentOccupyingPrimary])
+  }, [
+    onSlotRectChange,
+    dock.mode,
+    videoSubMode,
+    isQqDockedSingleFull,
+    isQqDualActive,
+    dock.qqDualSplit,
+    isAgentOccupyingPrimary
+  ])
+
+  // Report secondary QQ slot viewport DIP rect when dual mode is active
+  useEffect(() => {
+    if (!isQqDualActive) return
+    const el = secondaryStageRef.current
+    if (!el) return
+
+    const report = (): void => {
+      const r = el.getBoundingClientRect()
+      if (r.width < 100 || r.height < 100) return
+      onSecondarySlotRectChange({
+        kind: 'dip',
+        x: Math.round(r.left),
+        y: Math.round(r.top),
+        width: Math.round(r.width),
+        height: Math.round(r.height)
+      })
+    }
+
+    report()
+    const observer = new ResizeObserver(() => report())
+    observer.observe(el)
+    window.addEventListener('resize', report)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', report)
+    }
+  }, [onSecondarySlotRectChange, isQqDualActive, dock.qqDualSplit])
 
   const refreshCandidates = async (kind: 'qq' | 'pip'): Promise<void> => {
     const list = await onDiscover(kind)
@@ -118,7 +177,7 @@ export const RightSlotColumn: React.FC<RightSlotColumnProps> = ({
     if (isAgentOccupyingPrimary) return
     const kind: 'qq' | 'pip' = dock.mode === 'qq' ? 'qq' : 'pip'
     void refreshCandidates(kind)
-  }, [dock.mode, isAgentOccupyingPrimary])
+  }, [dock.mode, dock.qqDualMode, isAgentOccupyingPrimary])
 
   const handleLoadUrl = (raw?: string): void => {
     const normalized = normalizeVideoUrl(raw ?? urlInput)
@@ -127,12 +186,15 @@ export const RightSlotColumn: React.FC<RightSlotColumnProps> = ({
     setVideoSubMode('embed')
   }
 
+  const slot1Candidates = candidates.filter((w) => w.hwnd !== dock.secondaryQqWindow?.hwnd)
+  const slot2Candidates = candidates.filter((w) => w.hwnd !== dock.attachedWindow?.hwnd)
+
   return (
     <section
       className={`panel primary-slot-panel ${className}`}
       style={{
-        padding: isQqDockedFull ? 4 : isAgentOccupyingPrimary ? 6 : 10,
-        gap: isQqDockedFull ? 0 : 8
+        padding: isQqDockedSingleFull ? 4 : isAgentOccupyingPrimary ? 6 : isQqDualActive ? 6 : 10,
+        gap: isQqDockedSingleFull ? 0 : isQqDualActive ? 6 : 8
       }}
     >
       {/* When Agent replaces the primary slot in Compact / UltraBar / Portrait */}
@@ -155,9 +217,83 @@ export const RightSlotColumn: React.FC<RightSlotColumnProps> = ({
         </div>
       )}
 
-      {/* Normal header when NOT full-height QQ and NOT agent-occupying */}
-      {!isQqDockedFull && !isAgentOccupyingPrimary && (
-        <div className="panel-header">
+      {/* Slim dual-mode control bar */}
+      {isQqDualActive && (
+        <div className="panel-header" style={{ padding: '0 4px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+            <span className={`status-dot ${dualAttachedCount === 2 ? 'emerald' : 'amber'}`} />
+            <span className="panel-title">QQ 双开</span>
+            <span className={`pill ${dualAttachedCount === 2 ? 'emerald' : 'amber'}`}>
+              {dualAttachedCount}/2
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
+            <div className="segmented" style={{ padding: 2, gap: 2 }}>
+              <button
+                className={`segmented-btn ${dock.qqDualSplit === 'top-bottom' ? 'active' : ''}`}
+                style={{ minHeight: 30, padding: '0 8px', fontSize: 12 }}
+                onClick={() => onSetQqDualSplit('top-bottom')}
+                title="上下平分显示两个 QQ 界面"
+              >
+                <Rows2 size={13} /> 上下
+              </button>
+              <button
+                className={`segmented-btn ${dock.qqDualSplit === 'left-right' ? 'active' : ''}`}
+                style={{ minHeight: 30, padding: '0 8px', fontSize: 12 }}
+                onClick={() => onSetQqDualSplit('left-right')}
+                title="左右平分显示两个 QQ 界面"
+              >
+                <Columns2 size={13} /> 左右
+              </button>
+            </div>
+
+            {dualAttachedCount > 0 && (
+              <button
+                className="touch-btn compact"
+                style={{ minHeight: 34, padding: '0 8px', fontSize: 12 }}
+                onClick={onSwapQqSlots}
+                title="互换两个 QQ 窗口位置"
+              >
+                <ArrowLeftRight size={13} /> 互换
+              </button>
+            )}
+
+            <button
+              className="touch-btn compact"
+              style={{ minHeight: 34, padding: '0 8px', fontSize: 12 }}
+              onClick={() => void refreshCandidates('qq')}
+              title="重新扫描 QQ 窗口"
+            >
+              <RefreshCw size={13} /> 扫描 ({candidates.length})
+            </button>
+
+            {dualAttachedCount < 2 && (
+              <button
+                className="touch-btn compact amber"
+                style={{ minHeight: 34, padding: '0 8px', fontSize: 12 }}
+                onClick={() => onShowQq()}
+                title="将 QQ 窗口显示到前台"
+              >
+                <ExternalLink size={13} /> 显示 QQ
+              </button>
+            )}
+
+            <button
+              className="touch-btn compact"
+              style={{ minHeight: 34, padding: '0 9px', fontSize: 12 }}
+              onClick={() => onSetQqDualMode(false)}
+              title="退出双开并恢复单 QQ 满屏槽位"
+            >
+              退出双开
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Normal header when NOT full-height single QQ, NOT dual QQ, and NOT agent-occupying */}
+      {!isQqDockedSingleFull && !isQqDualActive && !isAgentOccupyingPrimary && (
+        <div className="panel-header" style={{ flexWrap: 'wrap' }}>
           <div className="panel-title">
             <span
               className={`status-dot ${
@@ -173,15 +309,25 @@ export const RightSlotColumn: React.FC<RightSlotColumnProps> = ({
                 : '攻略视频 · 精简播放'}
           </div>
 
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
             {dock.mode === 'qq' && (
-              <button
-                className={`pill ${dock.autoSnapQq ? 'emerald' : ''}`}
-                style={{ cursor: 'pointer' }}
-                onClick={() => onToggleAutoSnapQq(!dock.autoSnapQq)}
-              >
-                {dock.autoSnapQq ? '自动吸附：开' : '自动吸附：关'}
-              </button>
+              <>
+                <button
+                  className={`pill ${dock.autoSnapQq ? 'emerald' : ''}`}
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => onToggleAutoSnapQq(!dock.autoSnapQq)}
+                >
+                  {dock.autoSnapQq ? '自动吸附：开' : '自动吸附：关'}
+                </button>
+                <button
+                  className="pill cyan"
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => onSetQqDualMode(true)}
+                  title="将 QQ 区域平分为两份，同时显示两个不同 QQ 窗口"
+                >
+                  <Columns2 size={12} /> 双开模式
+                </button>
+              </>
             )}
             <span className="pill" style={{ fontFamily: 'ui-monospace, monospace' }}>
               {slotSizeText}
@@ -191,13 +337,24 @@ export const RightSlotColumn: React.FC<RightSlotColumnProps> = ({
                 <Unlock size={14} /> 解锁
               </button>
             ) : (
-              <button
-                className="touch-btn compact primary"
-                onClick={() => onAttach(dock.mode === 'qq' ? 'qq' : 'pip')}
-              >
-                <Magnet size={14} />
-                {dock.mode === 'qq' ? '吸附 QQ' : '吸附 PiP'}
-              </button>
+              <>
+                <button
+                  className="touch-btn compact primary"
+                  onClick={() => onAttach(dock.mode === 'qq' ? 'qq' : 'pip')}
+                >
+                  <Magnet size={14} />
+                  {dock.mode === 'qq' ? '吸附 QQ' : '吸附 PiP'}
+                </button>
+                {dock.mode === 'qq' && (
+                  <button
+                    className="touch-btn compact amber"
+                    onClick={() => onShowQq()}
+                    title="将 QQ 窗口恢复并显示到前台"
+                  >
+                    <ExternalLink size={14} /> 显示 QQ
+                  </button>
+                )}
+              </>
             )}
             <button
               className="touch-btn compact"
@@ -211,7 +368,7 @@ export const RightSlotColumn: React.FC<RightSlotColumnProps> = ({
         </div>
       )}
 
-      {dock.sizeWarning && !isQqDockedFull && (
+      {dock.sizeWarning && !isQqDockedSingleFull && (
         <div className="pill amber" style={{ borderRadius: 10, justifyContent: 'space-between' }}>
           <span>⚠️ {dock.sizeWarning}</span>
         </div>
@@ -225,11 +382,123 @@ export const RightSlotColumn: React.FC<RightSlotColumnProps> = ({
             <p>按 {shortcuts.agentToggle} 或点击上方「返回」即可收起并恢复原视图。</p>
           </div>
         </div>
+      ) : dock.mode === 'qq' && isQqDualActive ? (
+        <div className={`dual-qq-grid ${dock.qqDualSplit}`}>
+          {/* Slot 1 */}
+          <div className="slot-stage dual-cell" ref={stageRef}>
+            <div className={`slot-guide compact-guide ${isPrimaryQqAttached ? 'attached' : ''}`}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Magnet size={20} color={isPrimaryQqAttached ? '#34d399' : '#38bdf8'} />
+                <strong>{isPrimaryQqAttached ? `QQ 1 已对齐 · ${dock.attachedWindow?.title || 'QQ'}` : 'QQ 槽位 1'}</strong>
+              </div>
+
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
+                <button className="touch-btn compact primary" onClick={() => onAttach('qq')}>
+                  <Magnet size={14} />
+                  {isPrimaryQqAttached ? '重对齐' : '吸附 QQ 1'}
+                </button>
+                {isPrimaryQqAttached ? (
+                  <button className="touch-btn compact amber" onClick={onRelease}>
+                    <Unlock size={14} /> 解锁
+                  </button>
+                ) : (
+                  <button className="touch-btn compact amber" onClick={() => onShowQq()}>
+                    <ExternalLink size={14} /> 显示 QQ
+                  </button>
+                )}
+              </div>
+
+              {!isPrimaryQqAttached && slot1Candidates.length > 0 && (
+                <div className="candidate-list compact-candidates">
+                  {slot1Candidates.map((win) => (
+                    <div key={win.hwnd} className="candidate-row compact-row">
+                      <div style={{ minWidth: 0 }}>
+                        <div className="cand-title">{win.title || 'QQ 窗口'}</div>
+                        <div className="cand-sub">
+                          {win.executable} · {win.rectPx.width}×{win.rectPx.height}px
+                        </div>
+                      </div>
+                      <button
+                        className="touch-btn compact primary"
+                        style={{ minHeight: 32, padding: '0 8px', fontSize: 12 }}
+                        onClick={() => onAttach('qq', win.hwnd)}
+                      >
+                        吸附
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {!isPrimaryQqAttached && slot1Candidates.length === 0 && (
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  未检测到可用 QQ 窗口，点「显示 QQ」将其切到前台
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Slot 2 */}
+          <div className="slot-stage dual-cell" ref={secondaryStageRef}>
+            <div className={`slot-guide compact-guide ${isSecondaryQqAttached ? 'attached' : ''}`}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Magnet size={20} color={isSecondaryQqAttached ? '#34d399' : '#38bdf8'} />
+                <strong>
+                  {isSecondaryQqAttached
+                    ? `QQ 2 已对齐 · ${dock.secondaryQqWindow?.title || 'QQ'}`
+                    : 'QQ 槽位 2'}
+                </strong>
+              </div>
+
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
+                <button className="touch-btn compact primary" onClick={() => onAttachSecondaryQq()}>
+                  <Magnet size={14} />
+                  {isSecondaryQqAttached ? '重对齐' : '吸附 QQ 2'}
+                </button>
+                {isSecondaryQqAttached ? (
+                  <button className="touch-btn compact amber" onClick={onReleaseSecondaryQq}>
+                    <Unlock size={14} /> 解锁
+                  </button>
+                ) : (
+                  <button className="touch-btn compact amber" onClick={() => onShowQq()}>
+                    <ExternalLink size={14} /> 显示 QQ
+                  </button>
+                )}
+              </div>
+
+              {!isSecondaryQqAttached && slot2Candidates.length > 0 && (
+                <div className="candidate-list compact-candidates">
+                  {slot2Candidates.map((win) => (
+                    <div key={win.hwnd} className="candidate-row compact-row">
+                      <div style={{ minWidth: 0 }}>
+                        <div className="cand-title">{win.title || 'QQ 窗口'}</div>
+                        <div className="cand-sub">
+                          {win.executable} · {win.rectPx.width}×{win.rectPx.height}px
+                        </div>
+                      </div>
+                      <button
+                        className="touch-btn compact primary"
+                        style={{ minHeight: 32, padding: '0 8px', fontSize: 12 }}
+                        onClick={() => onAttachSecondaryQq(win.hwnd)}
+                      >
+                        吸附
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {!isSecondaryQqAttached && slot2Candidates.length === 0 && (
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  请再登录/打开第二个 QQ 界面，或点「显示 QQ」唤起前台
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
       ) : dock.mode === 'qq' ? (
         <div
           className="slot-stage"
           ref={stageRef}
-          style={isQqDockedFull ? { border: 'none', borderRadius: 10 } : undefined}
+          style={isQqDockedSingleFull ? { border: 'none', borderRadius: 10 } : undefined}
         >
           <div className={`slot-guide ${isAttachedCurrent ? 'attached' : ''}`}>
             <Magnet size={32} color={isAttachedCurrent ? '#34d399' : '#38bdf8'} />
@@ -239,45 +508,57 @@ export const RightSlotColumn: React.FC<RightSlotColumnProps> = ({
               <span className="kbd">{shortcuts.qqToggle}</span> 随时吸附或解锁。
             </p>
 
-            <div style={{ display: 'flex', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
               <button className="touch-btn primary" onClick={() => onAttach('qq')}>
                 <Magnet size={16} />
                 {isAttachedCurrent ? '重新对齐 QQ' : '一键吸附 QQ'}
+              </button>
+              <button className="touch-btn" onClick={() => onSetQqDualMode(true)}>
+                <Columns2 size={16} />
+                双开平分
               </button>
               <button className="touch-btn" onClick={() => void refreshCandidates('qq')}>
                 <RefreshCw size={16} />
                 扫描 QQ 窗口 ({candidates.length})
               </button>
+              {!isAttachedCurrent && (
+                <button className="touch-btn amber" onClick={() => onShowQq()}>
+                  <ExternalLink size={16} />
+                  显示 QQ
+                </button>
+              )}
             </div>
 
-            {candidates.length > 0 && (
+            {candidates.length > 0 ? (
               <div className="candidate-list">
                 {candidates.map((win) => (
                   <div key={win.hwnd} className="candidate-row">
                     <div style={{ minWidth: 0 }}>
-                      <div
-                        style={{
-                          fontSize: 13.5,
-                          fontWeight: 700,
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis'
-                        }}
-                      >
-                        {win.title || 'QQ 窗口'}
-                      </div>
-                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                      <div className="cand-title">{win.title || 'QQ 窗口'}</div>
+                      <div className="cand-sub">
                         {win.executable} · {win.rectPx.width}×{win.rectPx.height}px
                       </div>
                     </div>
-                    <button
-                      className="touch-btn compact primary"
-                      onClick={() => onAttach('qq', win.hwnd)}
-                    >
-                      吸附此窗
-                    </button>
+                    <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                      <button
+                        className="touch-btn compact"
+                        onClick={() => onShowQq(win.hwnd)}
+                      >
+                        显示前台
+                      </button>
+                      <button
+                        className="touch-btn compact primary"
+                        onClick={() => onAttach('qq', win.hwnd)}
+                      >
+                        吸附此窗
+                      </button>
+                    </div>
                   </div>
                 ))}
+              </div>
+            ) : (
+              <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4 }}>
+                当前未检测到可见 QQ 窗口，点击上方「显示 QQ」可尝试将后台/最小化的 QQ 唤起至前台。
               </div>
             )}
           </div>

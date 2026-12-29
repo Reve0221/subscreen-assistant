@@ -869,6 +869,48 @@ textarea {
   text-align: left;
 }
 
+/* QQ Dual-Instance Split Mode */
+.dual-qq-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  gap: 6px;
+}
+.dual-qq-grid.top-bottom {
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr 1fr;
+}
+.dual-qq-grid.left-right {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr;
+}
+.slot-stage.dual-cell {
+  border-radius: 10px;
+}
+.slot-guide.compact-guide {
+  margin: 8px;
+  padding: 14px;
+  gap: 10px;
+}
+.candidate-list.compact-candidates {
+  max-height: 150px;
+  gap: 6px;
+}
+.candidate-row.compact-row {
+  padding: 7px 10px;
+}
+.cand-title {
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cand-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 /* Video Mode */
 .video-layout {
   flex: 1;

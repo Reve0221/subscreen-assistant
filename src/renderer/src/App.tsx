@@ -10,6 +10,7 @@ import type {
   HomeTileConfig,
   MediaCommand,
   MetricsSnapshot,
+  QqDualSplit,
   QuickAppItem,
   ShellState,
   SmartHomeProviderId,
@@ -62,11 +63,15 @@ const DEFAULT_DOCK: DockState = {
   mode: 'qq',
   attachedKind: null,
   attachedWindow: null,
+  secondaryQqWindow: null,
   agentWindow: null,
   hasSnapshot: false,
   slotRectDip: null,
+  secondarySlotRectDip: null,
   agentSlotRectDip: null,
   autoSnapQq: true,
+  qqDualMode: false,
+  qqDualSplit: 'top-bottom',
   overflowAction: 'none',
   lastMessage: null,
   lastError: null,
@@ -215,6 +220,10 @@ export default function App(): React.ReactElement {
     void window.assistant?.dock.updateSlotRect(rect)
   }, [])
 
+  const handleSecondarySlotRectChange = useCallback((rect: DipRect) => {
+    void window.assistant?.dock.updateSecondarySlotRect(rect)
+  }, [])
+
   const handleDiscover = useCallback(async (kind: 'qq' | 'pip'): Promise<WindowCandidate[]> => {
     if (!window.assistant) return []
     return window.assistant.dock.discover(kind)
@@ -280,6 +289,53 @@ export default function App(): React.ReactElement {
     const next = await window.assistant.dock.setAutoSnapQq(enabled)
     setDock(next)
   }, [])
+
+  const handleAttachSecondaryQq = useCallback(
+    async (hwnd?: string) => {
+      if (!window.assistant) return
+      const res = await window.assistant.dock.attachSecondaryQq(hwnd)
+      setDock(res.state)
+      if (!res.ok && res.error) showToast(res.error)
+      else if (res.warning) showToast(res.warning)
+      else showToast('第二个 QQ 窗口已吸附对齐')
+    },
+    [showToast]
+  )
+
+  const handleReleaseSecondaryQq = useCallback(async () => {
+    if (!window.assistant) return
+    const next = await window.assistant.dock.releaseSecondaryQq()
+    setDock(next)
+    showToast('已解锁第二个 QQ 窗口')
+  }, [showToast])
+
+  const handleSwapQqSlots = useCallback(async () => {
+    if (!window.assistant) return
+    const next = await window.assistant.dock.swapQqSlots()
+    setDock(next)
+  }, [])
+
+  const handleSetQqDualMode = useCallback(async (enabled: boolean) => {
+    if (!window.assistant) return
+    const next = await window.assistant.dock.setQqDualMode(enabled)
+    setDock(next)
+  }, [])
+
+  const handleSetQqDualSplit = useCallback(async (split: QqDualSplit) => {
+    if (!window.assistant) return
+    const next = await window.assistant.dock.setQqDualSplit(split)
+    setDock(next)
+  }, [])
+
+  const handleShowQq = useCallback(
+    async (hwnd?: string) => {
+      if (!window.assistant) return
+      const res = await window.assistant.dock.showQq(hwnd)
+      if (res.ok) showToast(res.message ?? '已将 QQ 显示到前台')
+      else showToast(res.error ?? '未能显示 QQ 窗口')
+    },
+    [showToast]
+  )
 
   const handleDockPrimaryAction = useCallback(() => {
     const targetKind: 'qq' | 'pip' = dock.mode === 'qq' ? 'qq' : 'pip'
@@ -440,6 +496,7 @@ export default function App(): React.ReactElement {
         onSetDisplay={(id) => void window.assistant?.shell.setDisplay(id)}
         onSetFitMode={(mode) => void window.assistant?.shell.setFitMode(mode)}
         onRestoreAll={() => void handleRestore()}
+        onQuit={() => void window.assistant?.shell.quit()}
       />
     ) : null
 
@@ -450,6 +507,8 @@ export default function App(): React.ReactElement {
     onSwitchMode: (m: 'qq' | 'video') => void handleSwitchMode(m),
     onDockPrimaryAction: handleDockPrimaryAction,
     onDockRestore: () => void handleRestore(),
+    onToggleQqDualMode: () => void handleSetQqDualMode(!dock.qqDualMode),
+    onShowQq: () => void handleShowQq(),
     onMediaCommand: (cmd: MediaCommand) => void handleMedia(cmd),
     onToggleDim: () => void window.assistant?.shell.setDimmed(!shell.dimmed),
     onToggleAlwaysOnTop: () => void window.assistant?.shell.setAlwaysOnTop(!shell.alwaysOnTop),
@@ -458,7 +517,8 @@ export default function App(): React.ReactElement {
       void window.assistant?.shell.setFitMode(
         shell.fitMode === 'fullscreen' ? 'workArea' : 'fullscreen'
       ),
-    onOpenSettings: () => setLeftDrawer((d) => (d === 'settings' ? 'none' : 'settings'))
+    onOpenSettings: () => setLeftDrawer((d) => (d === 'settings' ? 'none' : 'settings')),
+    onQuit: () => void window.assistant?.shell.quit()
   }
 
   const sharedDeckProps = {
@@ -490,9 +550,16 @@ export default function App(): React.ReactElement {
       expandMode={profile.agentExpandMode}
       shortcuts={shell.shortcuts}
       onSlotRectChange={handleSlotRectChange}
+      onSecondarySlotRectChange={handleSecondarySlotRectChange}
       onDiscover={handleDiscover}
       onAttach={(kind, hwnd) => void handleAttach(kind, hwnd)}
+      onAttachSecondaryQq={(hwnd) => void handleAttachSecondaryQq(hwnd)}
       onRelease={() => void handleRelease()}
+      onReleaseSecondaryQq={() => void handleReleaseSecondaryQq()}
+      onSwapQqSlots={() => void handleSwapQqSlots()}
+      onSetQqDualMode={(enabled) => void handleSetQqDualMode(enabled)}
+      onSetQqDualSplit={(split) => void handleSetQqDualSplit(split)}
+      onShowQq={(hwnd) => void handleShowQq(hwnd)}
       onRestore={() => void handleRestore()}
       onCollapseAgent={() => void handleCollapseAgent()}
       onReleaseAgent={() => void handleReleaseAgent()}
