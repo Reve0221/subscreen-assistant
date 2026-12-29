@@ -1,0 +1,17 @@
+node_modules/
+out/
+dist/
+.env
+.env.*
+*.log
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+userData/
+*.secret
+*.token
+ha-secret.json
+app-settings.json
+quick-apps.json
+home-tiles.json
+dock-snapshot.json

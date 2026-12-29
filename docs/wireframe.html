@@ -1,0 +1,791 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>副屏助手 — 10.5寸 4K @ 200% (1920×1080) 交互草图 v3</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif);
+    color: var(--foreground, #e5e7eb);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .toolbar-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--muted-foreground, #9ca3af);
+  }
+  .meta-pill {
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border, rgba(255,255,255,0.14));
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10.5px;
+    color: var(--foreground, #e5e7eb);
+  }
+  .scenario-tabs {
+    display: flex;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .s-btn {
+    appearance: none;
+    border: 1px solid var(--border, rgba(255,255,255,0.14));
+    background: var(--card, rgba(255,255,255,0.04));
+    color: var(--muted-foreground, #9ca3af);
+    padding: 4px 9px;
+    border-radius: 7px;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .s-btn:hover { color: var(--foreground, #fff); border-color: var(--ring, #60a5fa); }
+  .s-btn.active {
+    background: var(--primary, #3b82f6);
+    color: var(--primary-foreground, #fff);
+    border-color: transparent;
+  }
+
+  /* 10.5" 4K @ 200% (1920x1080 logical, exact 16:9) */
+  .bezel {
+    width: 100%;
+    padding: 8px;
+    border-radius: 16px;
+    background: linear-gradient(145deg, #1c1f26 0%, #0d0f13 100%);
+    border: 1px solid rgba(255,255,255,0.13);
+    box-shadow: 0 14px 36px rgba(0,0,0,0.45);
+  }
+  .screen {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    min-height: 392px;
+    border-radius: 10px;
+    background:
+      radial-gradient(circle at 12% 10%, rgba(56, 189, 248, 0.08), transparent 40%),
+      radial-gradient(circle at 46% 86%, rgba(16, 185, 129, 0.08), transparent 44%),
+      #0a0c10;
+    color: #e6e9ef;
+    padding: 7px;
+    display: grid;
+    grid-template-columns: 27% 24% 1fr;
+    gap: 7px;
+    overflow: hidden;
+    position: relative;
+    font-size: 11px;
+  }
+
+  .col {
+    background: rgba(20, 23, 30, 0.84);
+    border: 1px solid rgba(255, 255, 255, 0.075);
+    border-radius: 10px;
+    padding: 7px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .col-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .col-title {
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: #8b93a6;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+  .dot-amber { background: #f59e0b; box-shadow: 0 0 8px rgba(245,158,11,0.7); }
+  .dot-cyan { background: #38bdf8; box-shadow: 0 0 8px rgba(56,189,248,0.65); }
+  .dot-green { background: #34d399; box-shadow: 0 0 7px rgba(52,211,153,0.55); }
+
+  .badge {
+    font-size: 8.5px;
+    padding: 1.5px 5.5px;
+    border-radius: 999px;
+    background: rgba(255,255,255,0.06);
+    color: #cbd5e1;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .badge-amber { background: rgba(245,158,11,0.16); color: #fbbf24; border: 1px solid rgba(245,158,11,0.28); }
+  .badge-cyan { background: rgba(56,189,248,0.14); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.25); }
+  .badge-green { background: rgba(52,211,153,0.14); color: #6ee7b7; border: 1px solid rgba(52,211,153,0.25); }
+
+  /* LEFT: AI AGENT COMMAND (512 DIP) */
+  .agent-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5.5px;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .agent-card {
+    background: rgba(255,255,255,0.036);
+    border: 1px solid rgba(255,255,255,0.068);
+    border-left: 3px solid #64748b;
+    border-radius: 8px;
+    padding: 6.5px 7.5px;
+    display: flex;
+    flex-direction: column;
+    gap: 4.5px;
+  }
+  .agent-card.warn { border-left-color: #f59e0b; background: linear-gradient(90deg, rgba(245,158,11,0.10), rgba(255,255,255,0.03)); }
+  .agent-card.running { border-left-color: #38bdf8; background: linear-gradient(90deg, rgba(56,189,248,0.08), rgba(255,255,255,0.025)); }
+  .agent-card.done { border-left-color: #34d399; opacity: 0.9; }
+  .agent-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+  .agent-name { font-size: 10.5px; font-weight: 600; color: #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .agent-msg { font-size: 9.2px; color: #9aa3b5; line-height: 1.32; }
+  .agent-actions { display: flex; gap: 5px; }
+  .mini-btn {
+    flex: 1;
+    appearance: none;
+    border: 1px solid rgba(255,255,255,0.11);
+    background: rgba(255,255,255,0.06);
+    color: #dbe2ee;
+    font-size: 9.5px;
+    font-weight: 600;
+    padding: 5px 5px;
+    border-radius: 6px;
+    cursor: pointer;
+    text-align: center;
+    white-space: nowrap;
+  }
+  .mini-btn:hover { background: rgba(255,255,255,0.12); }
+  .mini-btn.primary { background: rgba(245,158,11,0.2); border-color: rgba(245,158,11,0.42); color: #fde68a; }
+  .left-footer { display: grid; grid-template-columns: 1fr auto; gap: 5px; flex-shrink: 0; }
+
+  /* SMART HOME DRAWER OVERLAYING LEFT COLUMN ONLY */
+  .home-drawer {
+    position: absolute;
+    inset: 0;
+    background: rgba(15, 19, 27, 0.98);
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 5.5px;
+    z-index: 5;
+  }
+  .provider-pill-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    background: rgba(0,0,0,0.35);
+    padding: 2.5px;
+    border-radius: 6px;
+  }
+  .p-tab {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: #8b95a9;
+    font-size: 8.8px;
+    font-weight: 600;
+    padding: 4px 3px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .p-tab.active { background: rgba(16,185,129,0.22); color: #a7f3d0; }
+  .drawer-list { display: flex; flex-direction: column; gap: 4px; flex: 1; min-height: 0; overflow-y: auto; }
+  .pick-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 7px;
+    border-radius: 7px;
+    border: 1px solid rgba(255,255,255,0.07);
+    background: rgba(255,255,255,0.035);
+    cursor: pointer;
+  }
+  .pick-row.selected { border-color: rgba(52,211,153,0.45); background: rgba(16,185,129,0.12); }
+  .pick-name { font-size: 9.8px; font-weight: 600; color: #f1f5f9; }
+  .pick-room { font-size: 8.2px; color: #8b93a6; }
+  .pick-check { font-size: 8.5px; padding: 2px 6px; border-radius: 999px; background: rgba(255,255,255,0.07); color: #94a3b8; }
+  .pick-row.selected .pick-check { background: rgba(52,211,153,0.25); color: #a7f3d0; }
+
+  /* CENTER COLUMN (456 DIP — Spacious 1080p vertical budget!) */
+  .clock-box {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding-bottom: 3px;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+    flex-shrink: 0;
+  }
+  .clock-time { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; color: #f8fafc; line-height: 1; }
+  .clock-sub { font-size: 8.5px; color: #7c8599; font-family: var(--font-mono, ui-monospace, monospace); }
+
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4.5px;
+    flex-shrink: 0;
+  }
+  .m-card {
+    background: rgba(255,255,255,0.034);
+    border: 1px solid rgba(255,255,255,0.062);
+    border-radius: 7px;
+    padding: 4.5px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2.5px;
+  }
+  .m-top { display: flex; justify-content: space-between; align-items: baseline; }
+  .m-k { font-size: 8.5px; color: #848ea3; font-weight: 600; }
+  .m-v { font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; color: #e2e8f0; }
+  .bar { height: 2.5px; border-radius: 99px; background: rgba(255,255,255,0.08); overflow: hidden; }
+  .bar > div { height: 100%; border-radius: 99px; }
+
+  .mode-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 3px;
+    background: rgba(0,0,0,0.34);
+    padding: 2.5px;
+    border-radius: 7px;
+    border: 1px solid rgba(255,255,255,0.06);
+    flex-shrink: 0;
+  }
+  .mode-tab {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: #8b95a9;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 5.5px 3px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .mode-tab.active {
+    background: rgba(56, 189, 248, 0.18);
+    color: #e0f2fe;
+    box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.35);
+  }
+
+  .dock-row { display: grid; grid-template-columns: 1fr auto; gap: 4px; flex-shrink: 0; }
+  .dock-action {
+    appearance: none;
+    border: 1px solid rgba(56,189,248,0.32);
+    background: rgba(56,189,248,0.12);
+    color: #bae6fd;
+    border-radius: 6px;
+    padding: 5.5px 6px;
+    font-size: 9.5px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: center;
+    white-space: nowrap;
+  }
+  .dock-action.unlocked { border-color: rgba(245,158,11,0.35); background: rgba(245,158,11,0.12); color: #fde68a; }
+
+  /* SMART HOME 2x3 (Up to 6 switches comfortably in 1080p!) */
+  .home-section { display: flex; flex-direction: column; gap: 4px; flex: 1; min-height: 0; }
+  .home-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+  .edit-link {
+    appearance: none;
+    border: 1px solid rgba(52,211,153,0.32);
+    background: rgba(16,185,129,0.12);
+    color: #6ee7b7;
+    font-size: 8.5px;
+    font-weight: 600;
+    padding: 1.5px 6px;
+    border-radius: 999px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .home-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    flex: 1;
+  }
+  .home-tile {
+    appearance: none;
+    border: 1px solid rgba(255,255,255,0.08);
+    background: rgba(255,255,255,0.036);
+    border-radius: 7px;
+    padding: 5px 6px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: flex-start;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    text-align: left;
+  }
+  .home-tile.on {
+    background: linear-gradient(145deg, rgba(16,185,129,0.22), rgba(56,189,248,0.08));
+    border-color: rgba(52,211,153,0.44);
+  }
+  .ht-top { width: 100%; display: flex; justify-content: space-between; align-items: center; }
+  .ht-icon { font-size: 10.5px; }
+  .ht-state { font-size: 8.2px; font-weight: 600; color: #7c8599; }
+  .home-tile.on .ht-state { color: #6ee7b7; }
+  .ht-name { font-size: 9.2px; font-weight: 600; color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%; }
+
+  .sys-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; flex-shrink: 0; }
+  .sys-tile {
+    appearance: none;
+    border: 1px solid rgba(255,255,255,0.075);
+    background: rgba(255,255,255,0.04);
+    color: #b7c0d2;
+    border-radius: 6px;
+    padding: 5px 2px;
+    font-size: 8.5px;
+    font-weight: 500;
+    text-align: center;
+    cursor: pointer;
+  }
+
+  /* RIGHT COLUMN (920 DIP — Spacious full NTQQ & crisp 16:9 PiP!) */
+  .right-col { padding: 7px; }
+  .slot-bar { display: flex; align-items: center; justify-content: space-between; gap: 5px; flex-shrink: 0; }
+  .slot-pills { display: flex; gap: 4px; flex-shrink: 0; }
+  .slot-pill {
+    appearance: none;
+    border: 1px solid rgba(255,255,255,0.1);
+    background: rgba(255,255,255,0.055);
+    color: #cbd5e1;
+    border-radius: 5px;
+    padding: 3px 6.5px;
+    font-size: 9px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .slot-stage {
+    flex: 1;
+    min-height: 0;
+    border-radius: 8px;
+    border: 1px solid rgba(255,255,255,0.08);
+    background: #10131a;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  .qq-shell { display: grid; grid-template-columns: 30% 1fr; flex: 1; min-height: 0; }
+  .qq-sidebar {
+    background: #151922;
+    border-right: 1px solid rgba(255,255,255,0.06);
+    padding: 7px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .qq-search { background: rgba(255,255,255,0.05); border-radius: 5px; padding: 4px 6px; font-size: 9px; color: #7c8599; }
+  .qq-item { display: flex; align-items: center; gap: 5px; padding: 5px; border-radius: 6px; }
+  .qq-item.active { background: rgba(56,189,248,0.14); }
+  .avatar { width: 20px; height: 20px; border-radius: 50%; background: linear-gradient(135deg, #38bdf8, #6366f1); display: flex; align-items: center; justify-content: center; font-size: 8.5px; font-weight: 700; color: #fff; flex-shrink: 0; }
+  .avatar.g { background: linear-gradient(135deg, #10b981, #059669); }
+  .avatar.o { background: linear-gradient(135deg, #f59e0b, #ea580c); }
+  .qq-meta { min-width: 0; }
+  .qq-name { font-size: 9.5px; font-weight: 600; color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .qq-sub { font-size: 8px; color: #7c8599; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .qq-chat { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; background: #11151d; }
+  .qq-chat-head { padding: 6.5px 9px; border-bottom: 1px solid rgba(255,255,255,0.06); font-size: 10px; font-weight: 600; color: #e2e8f0; display: flex; justify-content: space-between; }
+  .qq-msgs { flex: 1; padding: 8px 9px; display: flex; flex-direction: column; gap: 6px; }
+  .bubble { max-width: 82%; padding: 5.5px 8px; border-radius: 8px; font-size: 9.5px; line-height: 1.4; background: rgba(255,255,255,0.07); color: #e2e8f0; }
+  .bubble.me { align-self: flex-end; background: rgba(56,189,248,0.22); border: 1px solid rgba(56,189,248,0.25); color: #e0f2fe; }
+  .qq-input { border-top: 1px solid rgba(255,255,255,0.06); padding: 6.5px 9px; font-size: 9px; color: #64748b; display: flex; justify-content: space-between; align-items: center; }
+
+  .video-wrap { flex: 1; display: flex; flex-direction: column; gap: 6px; padding: 7px; min-height: 0; }
+  .video-player {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border-radius: 7px;
+    background: radial-gradient(circle at 30% 40%, rgba(56,189,248,0.22), transparent 55%), linear-gradient(135deg, #161d2e 0%, #0d111a 100%);
+    border: 1px solid rgba(255,255,255,0.1);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 8px 9px;
+  }
+  .video-top { display: flex; justify-content: space-between; align-items: center; }
+  .video-center { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .play-circle { width: 32px; height: 32px; border-radius: 50%; background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.28); display: flex; align-items: center; justify-content: center; font-size: 12px; color: #fff; }
+  .v-progress { height: 3px; border-radius: 99px; background: rgba(255,255,255,0.16); overflow: hidden; }
+  .v-progress > div { width: 42%; height: 100%; background: #38bdf8; }
+  .url-row { display: flex; gap: 5px; }
+  .url-box {
+    flex: 1;
+    background: rgba(255,255,255,0.045);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 6px;
+    padding: 4.5px 7px;
+    font-size: 9px;
+    color: #e2e8f0;
+    outline: none;
+  }
+  .bm-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: auto; }
+  .bm-chip { background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.07); border-radius: 6px; padding: 4.5px 6px; font-size: 8.8px; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .spec-strip {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .spec-box {
+    background: var(--card, rgba(255,255,255,0.03));
+    border: 1px solid var(--border, rgba(255,255,255,0.1));
+    border-radius: var(--radius, 10px);
+    padding: 8px 10px;
+    font-size: 11px;
+    color: var(--muted-foreground, #9ca3af);
+    line-height: 1.4;
+  }
+  .spec-box strong { color: var(--foreground, #e5e7eb); display: block; margin-bottom: 2px; font-size: 11.5px; }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="toolbar">
+    <div class="toolbar-meta">
+      <span class="meta-pill">草图 v3 · 200% DPI (1920×1080)</span>
+      <span>右栏 ~900 DIP 完整容纳 NTQQ · 中栏支持 4~6 开关</span>
+    </div>
+    <div class="scenario-tabs">
+      <button class="s-btn active" id="btn-qq" onclick="setMode('qq')">QQ 完整槽位</button>
+      <button class="s-btn" id="btn-video" onclick="setMode('video')">攻略画中画</button>
+      <button class="s-btn" id="btn-edit-home" onclick="toggleHomeDrawer()">自选开关抽屉</button>
+    </div>
+  </div>
+
+  <div class="bezel">
+    <div class="screen">
+      <!-- LEFT: 27% (~512 DIP) -->
+      <section class="col">
+        <div class="col-head">
+          <div class="col-title"><span class="dot dot-cyan"></span>AI AGENTS</div>
+          <span class="badge badge-amber">1 待审批</span>
+        </div>
+
+        <div class="agent-list">
+          <div class="agent-card warn">
+            <div class="agent-top">
+              <div class="agent-name">T3 Code · 副屏助手</div>
+              <span class="badge badge-amber">T3 MCP</span>
+            </div>
+            <div class="agent-msg">等待确认：执行 pnpm install koffi electron</div>
+            <div class="agent-actions">
+              <button class="mini-btn primary" onclick="flash('跳转主屏 T3 会话进行审批')">查看并审批</button>
+              <button class="mini-btn" onclick="flash('已聚焦主屏 T3 Code')">聚焦</button>
+            </div>
+          </div>
+
+          <div class="agent-card running">
+            <div class="agent-top">
+              <div class="agent-name">Codex · Astra 6.3</div>
+              <span class="badge badge-cyan">运行中</span>
+            </div>
+            <div class="agent-msg">正在构建 Win32 200% 整数倍吸附与 HA 服务…</div>
+            <div class="agent-actions">
+              <button class="mini-btn" onclick="flash('聚焦主屏 Codex 线程')">聚焦主屏</button>
+            </div>
+          </div>
+
+          <div class="agent-card done">
+            <div class="agent-top">
+              <div class="agent-name">Claude Code · SmartHome</div>
+              <span class="badge badge-green">已完成</span>
+            </div>
+            <div class="agent-msg">Home Assistant WS 订阅测试通过</div>
+          </div>
+        </div>
+
+        <div class="left-footer">
+          <button class="mini-btn" onclick="flash('一键切回主屏活跃 Agent')">↗ 专注主屏 Agent</button>
+          <button class="mini-btn" onclick="flash('已切换静音提醒')">🔔</button>
+        </div>
+
+        <!-- SMART HOME PICKER DRAWER (Left-overlay only) -->
+        <div class="home-drawer hidden" id="home-drawer">
+          <div class="col-head">
+            <div class="col-title"><span class="dot dot-green"></span>自选开关 (最多 6 个)</div>
+            <button class="edit-link" onclick="toggleHomeDrawer()">完成</button>
+          </div>
+          <div class="provider-pill-bar">
+            <button class="p-tab active" id="p-ha" onclick="setProvider('ha')">Home Assistant</button>
+            <button class="p-tab" id="p-mi" onclick="setProvider('mi')">mijia-api</button>
+          </div>
+          <div class="drawer-list" id="drawer-list"></div>
+        </div>
+      </section>
+
+      <!-- CENTER: 24% (~456 DIP) -->
+      <section class="col">
+        <div class="clock-box">
+          <div class="clock-time">18:42</div>
+          <div class="clock-sub">1920×1080 · 200%</div>
+        </div>
+
+        <div class="metrics-grid">
+          <div class="m-card">
+            <div class="m-top"><span class="m-k">CPU</span><span class="m-v">28%</span></div>
+            <div class="bar"><div style="width:28%;background:#38bdf8"></div></div>
+          </div>
+          <div class="m-card">
+            <div class="m-top"><span class="m-k">GPU</span><span class="m-v">41%</span></div>
+            <div class="bar"><div style="width:41%;background:#818cf8"></div></div>
+          </div>
+          <div class="m-card">
+            <div class="m-top"><span class="m-k">MEM</span><span class="m-v">57%</span></div>
+            <div class="bar"><div style="width:57%;background:#34d399"></div></div>
+          </div>
+          <div class="m-card">
+            <div class="m-top"><span class="m-k">NET</span><span class="m-v">4.2M</span></div>
+            <div class="bar"><div style="width:35%;background:#f59e0b"></div></div>
+          </div>
+        </div>
+
+        <div class="mode-switch">
+          <button class="mode-tab active" id="tab-qq" onclick="setMode('qq')">QQ 聊天</button>
+          <button class="mode-tab" id="tab-video" onclick="setMode('video')">攻略视频</button>
+        </div>
+
+        <div class="dock-row">
+          <button class="dock-action" id="dock-btn" onclick="toggleDockState()">📌 已吸附 QQ</button>
+          <button class="slot-pill" onclick="flash('已恢复 QQ 原位置与尺寸')">复原</button>
+        </div>
+
+        <div class="home-section">
+          <div class="home-head">
+            <div class="col-title" id="home-provider-title"><span class="dot dot-green"></span>HA · Home Assistant</div>
+            <button class="edit-link" onclick="toggleHomeDrawer()">自选</button>
+          </div>
+          <div class="home-grid" id="home-grid"></div>
+        </div>
+
+        <div class="sys-grid">
+          <button class="sys-tile" onclick="flash('媒体播放/暂停')">⏯ 媒体</button>
+          <button class="sys-tile" onclick="flash('防烧屏暗化已切换')">🌙 暗化</button>
+          <button class="sys-tile" onclick="flash('防误触锁屏已切换')">🔒 锁定</button>
+        </div>
+      </section>
+
+      <!-- RIGHT: 49% (~920 DIP) -->
+      <section class="col right-col">
+        <div class="slot-bar">
+          <div class="col-title" id="slot-title"><span class="dot dot-green"></span>右侧槽位 · 900 DIP · QQ 已吸附</div>
+          <div class="slot-pills">
+            <button class="slot-pill" onclick="toggleDockState()" id="slot-dock-pill">解锁</button>
+            <button class="slot-pill" onclick="flash('已恢复原位置与尺寸')">恢复原位</button>
+          </div>
+        </div>
+
+        <div class="slot-stage" id="stage-qq">
+          <div class="qq-shell">
+            <div class="qq-sidebar">
+              <div class="qq-search">搜索联系人 / 群</div>
+              <div class="qq-item active">
+                <div class="avatar">开</div>
+                <div class="qq-meta"><div class="qq-name">独立开发交流群</div><div class="qq-sub">200% 缩放后右栏 900 DIP 太宽敞了</div></div>
+              </div>
+              <div class="qq-item">
+                <div class="avatar g">家</div>
+                <div class="qq-meta"><div class="qq-name">智能家居折腾群</div><div class="qq-sub">HA WebSocket 响应几乎零延迟</div></div>
+              </div>
+              <div class="qq-item">
+                <div class="avatar o">文</div>
+                <div class="qq-meta"><div class="qq-name">文件传输助手</div><div class="qq-sub">[截图] 18:40</div></div>
+              </div>
+            </div>
+            <div class="qq-chat">
+              <div class="qq-chat-head"><span>独立开发交流群 (128)</span><span style="color:#64748b;font-weight:400">NTQQ · 900 DIP</span></div>
+              <div class="qq-msgs">
+                <div class="bubble">切到 200%（1920×1080）后，右侧直接 ~900 DIP，NTQQ 主窗双栏完全不需要挤！</div>
+                <div class="bubble me">而且中栏现在能舒服放下 6 个大触控开关，接入 HA 后还能实时同步状态</div>
+                <div class="bubble">副屏助手自己的按钮按 56~64 DIP 做，手指点起来还是和原来一样大</div>
+              </div>
+              <div class="qq-input">
+                <span>真实 NTQQ 窗口覆盖于此（支持一键解锁与恢复原位）…</span>
+                <span style="color:#38bdf8">Ctrl+Alt+Q</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slot-stage hidden" id="stage-video">
+          <div class="video-wrap">
+            <div class="video-player">
+              <div class="video-top">
+                <span class="badge badge-cyan">画中画吸附 · ~880×495 DIP 清晰 16:9</span>
+                <span class="badge">Ctrl+Alt+V · 1.5x</span>
+              </div>
+              <div class="video-center">
+                <div class="play-circle">▶</div>
+                <div style="font-size:10.5px;font-weight:600;color:#e2e8f0">【全收集攻略】隐藏路线速通（支持 PiP 吸附 / 链接直播）</div>
+              </div>
+              <div class="v-progress"><div></div></div>
+            </div>
+            <div class="url-row">
+              <input class="url-box" value="粘贴 B站 / YouTube 链接精简播放，或点右侧吸附浏览器画中画…" readonly />
+              <button class="slot-pill" style="background:rgba(56,189,248,0.18);border-color:rgba(56,189,248,0.35);color:#bae6fd" onclick="flash('已扫描浏览器画中画候选窗口')">吸附 PiP</button>
+            </div>
+            <div class="bm-row">
+              <div class="bm-chip">🎬 B站 · 攻略收藏夹</div>
+              <div class="bm-chip">📌 浏览器 PiP 抓取</div>
+              <div class="bm-chip">⏱ 最近观看进度</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div class="spec-strip">
+    <div class="spec-box">
+      <strong>左栏 · 27% (~512 DIP)</strong>
+      Agent 状态卡片 + 左侧覆盖式「开关自选抽屉」（绝不遮挡右侧 QQ）。正式版按钮高度 52~56 DIP。
+    </div>
+    <div class="spec-box">
+      <strong>中栏 · 24% (~456 DIP)</strong>
+      CPU/GPU/内存/网速 + 模式切换 + 最多 6 个自选智能家居大开关（HA 实时 WS 优先，兼容 mijia-api）。
+    </div>
+    <div class="spec-box">
+      <strong>右栏 · 49% (~920 DIP)</strong>
+      200% 整数缩放后右侧宽约 900 DIP，完整容纳 NTQQ 主窗与大尺寸 16:9 攻略画中画 + 快捷书签栏。
+    </div>
+  </div>
+</div>
+
+<script>
+  const catalog = [
+    { id: 'desk-lamp', name: '书桌灯', room: '书房 · light.desk_lamp', icon: '💡', on: true },
+    { id: 'room-main', name: '主顶灯', room: '书房 · light.ceiling', icon: '🔆', on: false },
+    { id: 'desk-fan', name: '桌面风扇', room: '书房 · fan.desk', icon: '🌀', on: true },
+    { id: 'purifier', name: '净化器', room: '客厅 · fan.purifier', icon: '🍃', on: true },
+    { id: 'ac-study', name: '书房空调', room: '书房 · climate.study', icon: '❄️', on: false },
+    { id: 'plug-1', name: '桌面插排', room: '书桌 · switch.plug_1', icon: '🔌', on: true },
+    { id: 'monitor-bar', name: '屏幕挂灯', room: '书桌 · light.bar', icon: '🖥️', on: true },
+  ];
+  let pinnedIds = ['desk-lamp', 'desk-fan', 'room-main', 'purifier', 'ac-study', 'plug-1'];
+  let mode = 'qq';
+  let docked = true;
+  let drawerOpen = false;
+  let provider = 'ha';
+
+  function renderHome() {
+    const grid = document.getElementById('home-grid');
+    grid.innerHTML = '';
+    pinnedIds.slice(0, 6).forEach(id => {
+      const dev = catalog.find(d => d.id === id);
+      if (!dev) return;
+      const btn = document.createElement('button');
+      btn.className = 'home-tile' + (dev.on ? ' on' : '');
+      btn.onclick = () => {
+        dev.on = !dev.on;
+        renderHome();
+        flash(`${dev.name} → ${dev.on ? '已下发开启 (HA WS)' : '已下发关闭 (HA WS)'}`);
+      };
+      btn.innerHTML = `<div class="ht-top"><span class="ht-icon">${dev.icon}</span><span class="ht-state">${dev.on ? '开' : '关'}</span></div><div class="ht-name">${dev.name}</div>`;
+      grid.appendChild(btn);
+    });
+
+    const list = document.getElementById('drawer-list');
+    list.innerHTML = '';
+    catalog.forEach(dev => {
+      const sel = pinnedIds.includes(dev.id);
+      const row = document.createElement('div');
+      row.className = 'pick-row' + (sel ? ' selected' : '');
+      row.onclick = () => {
+        if (sel) {
+          if (pinnedIds.length > 1) pinnedIds = pinnedIds.filter(x => x !== dev.id);
+        } else if (pinnedIds.length < 6) {
+          pinnedIds.push(dev.id);
+        } else {
+          flash('最多固定 6 个快捷开关，请先取消 1 个');
+        }
+        renderHome();
+      };
+      row.innerHTML = `<div><div class="pick-name">${dev.icon} ${dev.name}</div><div class="pick-room">${dev.room}</div></div><span class="pick-check">${sel ? '已固定' : '添加'}</span>`;
+      list.appendChild(row);
+    });
+  }
+
+  function setProvider(p) {
+    provider = p;
+    document.getElementById('p-ha').classList.toggle('active', p === 'ha');
+    document.getElementById('p-mi').classList.toggle('active', p === 'mi');
+    document.getElementById('home-provider-title').innerHTML = p === 'ha'
+      ? '<span class="dot dot-green"></span>HA · Home Assistant'
+      : '<span class="dot dot-green"></span>米家 · mijia-api';
+  }
+
+  function setMode(m) {
+    mode = m;
+    document.getElementById('stage-qq').classList.toggle('hidden', m !== 'qq');
+    document.getElementById('stage-video').classList.toggle('hidden', m !== 'video');
+    document.getElementById('tab-qq').classList.toggle('active', m === 'qq');
+    document.getElementById('tab-video').classList.toggle('active', m === 'video');
+    document.getElementById('btn-qq').classList.toggle('active', m === 'qq');
+    document.getElementById('btn-video').classList.toggle('active', m === 'video');
+    document.getElementById('dock-btn').textContent = m === 'qq'
+      ? (docked ? '📌 已吸附 QQ' : '🧲 吸附 QQ')
+      : '🎬 吸附画中画';
+  }
+
+  function toggleDockState() {
+    if (mode === 'video') { flash('已扫描浏览器画中画窗口'); return; }
+    docked = !docked;
+    const btn = document.getElementById('dock-btn');
+    btn.classList.toggle('unlocked', !docked);
+    btn.textContent = docked ? '📌 已吸附 QQ' : '🧲 吸附 QQ';
+    document.getElementById('slot-dock-pill').textContent = docked ? '解锁' : '吸附';
+  }
+
+  function toggleHomeDrawer() {
+    drawerOpen = !drawerOpen;
+    document.getElementById('home-drawer').classList.toggle('hidden', !drawerOpen);
+    document.getElementById('btn-edit-home').classList.toggle('active', drawerOpen);
+  }
+
+  function flash(msg) {
+    document.getElementById('slot-title').innerHTML = '<span class="dot dot-cyan"></span>' + msg;
+  }
+
+  renderHome();
+</script>
+</body>
+</html>

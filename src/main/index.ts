@@ -1,0 +1,352 @@
+import {
+  app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen, session, shell, Tray
+} from 'electron'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { IPC, type AssistantApi, type ShellState } from '../shared/contracts'
+import { AgentService } from './agents/agent-service'
+import { LauncherService } from './apps/launcher-service'
+import { DisplayService } from './display/display-service'
+import { HomeService } from './home/home-service'
+import { MetricsService } from './metrics/metrics-service'
+import { SettingsService } from './settings/settings-service'
+import { DockManager } from './windows/dock-manager'
+import { sendMediaKey } from './windows/win32'
+
+const rendererFile = join(__dirname, '../renderer/index.html')
+const devUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined
+const rendererUrl = devUrl || pathToFileURL(rendererFile).href
+let main: BrowserWindow | undefined
+let tray: Tray | undefined
+
+function webUrl(value: string): boolean {
+  try {
+    const url = new URL(value)
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
+  } catch { return false }
+}
+
+function secureContents(win: BrowserWindow): void {
+  const contents = win.webContents
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  contents.on('will-navigate', event => event.preventDefault())
+  contents.on('will-redirect', event => event.preventDefault())
+  contents.on('did-finish-load', () => {
+    contents.setZoomFactor(1)
+    void contents.setVisualZoomLevelLimits(1, 1)
+  })
+  contents.on('before-input-event', (event, input) => {
+    if (input.control && ['+', '=', '-', '0'].includes(input.key)) event.preventDefault()
+  })
+  const partition = 'persist:video-guide'
+  const videoSession = session.fromPartition(partition)
+  videoSession.setPermissionRequestHandler((_contents, permission, callback) => {
+    callback(permission === 'fullscreen')
+  })
+  videoSession.setPermissionCheckHandler((_contents, permission) => permission === 'fullscreen')
+  contents.on('will-attach-webview', (event, preferences, params) => {
+    if (!webUrl(params.src) || params.partition !== partition) return event.preventDefault()
+    delete preferences.preload
+    Object.assign(preferences, {
+      contextIsolation: true, sandbox: true, nodeIntegration: false, nodeIntegrationInWorker: false,
+      nodeIntegrationInSubFrames: false, webviewTag: false, webSecurity: true,
+      allowRunningInsecureContent: false, disableHtmlFullscreenWindowResize: true
+    })
+  })
+  contents.on('did-attach-webview', (_event, guest) => {
+    guest.setWindowOpenHandler(() => ({ action: 'deny' }))
+    guest.on('will-navigate', (event, url) => { if (!webUrl(url)) event.preventDefault() })
+    guest.on('will-redirect', (event, url) => { if (!webUrl(url)) event.preventDefault() })
+  })
+}
+
+// A two-screen tray glyph, also available in packaged builds without a loose icon file.
+function trayIcon(): Electron.NativeImage {
+  const pixels = Buffer.alloc(32 * 32 * 4)
+  for (let y = 2; y < 30; y++) {
+    for (let x = 2; x < 30; x++) {
+      if (y === 15 || y === 16) continue
+      const edge = x < 5 || x > 26 || y < 5 || y > 26 || (y > 11 && y < 20)
+      pixels.writeUInt32LE(edge ? 0xfff1f5ff : 0xff2563eb, (y * 32 + x) * 4)
+    }
+  }
+  return nativeImage.createFromBitmap(pixels, { width: 32, height: 32 })
+}
+
+type Push =
+  | typeof IPC.SHELL_STATE_CHANGED | typeof IPC.DOCK_STATE_CHANGED
+  | typeof IPC.METRICS_UPDATE | typeof IPC.AGENTS_UPDATE | typeof IPC.HOME_STATE_CHANGED
+type Request = Exclude<(typeof IPC)[keyof typeof IPC], Push>
+type Invoke<F> = F extends (...args: infer P) => Promise<infer R> ? (...args: P) => R | Promise<R> : never
+type Handlers = {
+  [K in keyof AssistantApi]: {
+    [M in keyof AssistantApi[K] as M extends 'onUpdate' | 'onStateChanged' ? never : M]: Invoke<AssistantApi[K][M]>
+  }
+}
+
+function start(): void {
+  const display = new DisplayService()
+  const win = new BrowserWindow({
+    ...display.bounds, show: false, frame: false, transparent: false, backgroundColor: '#0a0c10',
+    title: '副屏助手', skipTaskbar: false, resizable: false, maximizable: false, autoHideMenuBar: true,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false,
+      sandbox: false, webviewTag: true, zoomFactor: 1, disableHtmlFullscreenWindowResize: true
+    }
+  })
+  main = win
+  win.removeMenu()
+  secureContents(win)
+  const send = (channel: Push, data: unknown) => {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, data)
+  }
+  const settingsStore = new SettingsService()
+  const initialPrefs = settingsStore.get()
+  const dock = new DockManager(win, state => send(IPC.DOCK_STATE_CHANGED, state))
+  const metrics = new MetricsService(snapshot => send(IPC.METRICS_UPDATE, snapshot))
+  const agents = new AgentService(sessions => send(IPC.AGENTS_UPDATE, sessions))
+  const home = new HomeService(snapshot => send(IPC.HOME_STATE_CHANGED, snapshot))
+  const launcher = new LauncherService(win)
+  dock.setAutoSnapQq(initialPrefs.dock.autoSnapQq)
+  let shortcuts = dock.registerShortcuts(initialPrefs.dock)
+  const settings = { dimmed: false, touchLocked: false, uiScale: 1 }
+  const getShell = (): ShellState => ({
+    ...settings, shortcuts, displays: display.list(), targetDisplayId: display.target.id,
+    fitMode: display.fitMode, alwaysOnTop: win.isAlwaysOnTop()
+  })
+  const changed = () => {
+    const state = getShell()
+    send(IPC.SHELL_STATE_CHANGED, state)
+    return state
+  }
+  function updateTray(): void {
+    const target = display.list().find(d => d.isCurrentTarget)
+    tray?.setToolTip('副屏助手 · ' + target?.label)
+    tray?.setContextMenu(Menu.buildFromTemplate([
+      { label: '显示副屏助手', click: () => win.show() },
+      { label: '当前屏幕 · ' + target?.label, submenu: display.list().map(d => ({
+        label: d.label + ' · ' + d.bounds.width + '×' + d.bounds.height,
+        type: 'radio' as const, checked: d.isCurrentTarget,
+        click: () => { handlers.shell.setDisplay(d.id) }
+      })) },
+      { type: 'separator' },
+      { label: '全屏贴合', type: 'radio', checked: display.fitMode === 'fullscreen',
+        click: () => { handlers.shell.setFitMode('fullscreen') } },
+      { label: '保留任务栏', type: 'radio', checked: display.fitMode === 'workArea',
+        click: () => { handlers.shell.setFitMode('workArea') } },
+      { type: 'separator' },
+      { label: '恢复所有吸附窗口', click: () => { dock.restore() } },
+      { label: '退出副屏助手', click: () => app.quit() }
+    ]))
+  }
+  function fit(): ShellState {
+    win.setBounds(display.bounds)
+    void dock.realign()
+    updateTray()
+    return changed()
+  }
+  let cssKey: string | undefined
+  async function applyScale(): Promise<void> {
+    if (cssKey) await win.webContents.removeInsertedCSS(cssKey)
+    cssKey = await win.webContents.insertCSS(':root { --ui-scale: ' + settings.uiScale + ' !important; }')
+  }
+
+  const handlers: Handlers = {
+    shell: {
+      getState: getShell,
+      setDisplay(id) { display.setDisplay(id); return fit() },
+      setFitMode(mode) { display.setFitMode(mode); return fit() },
+      setAlwaysOnTop(value) {
+        const next = value === true
+        win.setAlwaysOnTop(next, 'floating')
+        dock.raise()
+        return changed()
+      },
+      setDimmed(value) { settings.dimmed = value === true; return changed() },
+      setTouchLocked(value) { settings.touchLocked = value === true; return changed() },
+      async setUiScale(scale) {
+        if (Number.isFinite(scale)) settings.uiScale = Math.min(2, Math.max(0.5, scale))
+        await applyScale()
+        return changed()
+      }
+    },
+    dock: {
+      getState: () => dock.getState(),
+      setMode: mode => dock.setMode(mode),
+      setAutoSnapQq: enabled => dock.setAutoSnapQq(enabled),
+      updateSlotRect: rect => dock.updateSlotRect(rect),
+      updateAgentSlotRect: rect => dock.updateAgentSlotRect(rect),
+      discover: kind => dock.discover(kind),
+      attach: (kind, hwnd) => dock.attach(kind, hwnd),
+      attachAgent: hwnd => dock.attachAgent(hwnd),
+      release: () => dock.release(),
+      releaseAgent: () => dock.releaseAgent(),
+      collapseAgent: () => dock.collapseAgent(),
+      restore: () => dock.restore()
+    },
+    metrics: { getLatest: () => metrics.getLatest() },
+    agents: {
+      list: () => agents.list(), focus: id => agents.focus(id),
+      async openLink(url) {
+        if (!webUrl(url)) throw new Error('仅允许打开 HTTP 或 HTTPS 链接')
+        await shell.openExternal(new URL(url).href)
+      }
+    },
+    home: {
+      getState: () => home.getState(),
+      refresh: () => home.refresh(),
+      saveTiles: tiles => home.saveTiles(tiles),
+      execute: command => home.execute(command),
+      configureHa: config => {
+        const next = settingsStore.get()
+        settingsStore.save({
+          ...next,
+          smartHome: { ...next.smartHome, provider: 'homeassistant', haUrl: config.url }
+        })
+        return home.configureHa(config)
+      },
+      clearHaToken: () => home.clearHaToken(),
+      switchProvider: provider => {
+        const next = settingsStore.get()
+        settingsStore.save({
+          ...next,
+          smartHome: { ...next.smartHome, provider }
+        })
+        return home.switchProvider(provider)
+      }
+    },
+    settings: {
+      get: () => settingsStore.get(),
+      save: prefs => {
+        const saved = settingsStore.save(prefs)
+        agents.reconfigureWebhook(saved.agent.webhookEnabled, saved.agent.webhookPort)
+        dock.setAutoSnapQq(saved.dock.autoSnapQq)
+        shortcuts = dock.registerShortcuts(saved.dock)
+        changed()
+        return saved
+      }
+    },
+    apps: {
+      list: () => launcher.list(),
+      save: items => launcher.save(items),
+      launch: id => launcher.launch(id),
+      browseFile: () => launcher.browseFile(),
+      discoverShortcuts: () => launcher.discoverShortcuts()
+    },
+    media: { send: command => ({ ok: sendMediaKey(command) }) }
+  }
+  const routes = {
+    [IPC.SHELL_GET_STATE]: handlers.shell.getState,
+    [IPC.SHELL_SET_DISPLAY]: handlers.shell.setDisplay,
+    [IPC.SHELL_SET_FIT_MODE]: handlers.shell.setFitMode,
+    [IPC.SHELL_SET_ALWAYS_ON_TOP]: handlers.shell.setAlwaysOnTop,
+    [IPC.SHELL_SET_DIMMED]: handlers.shell.setDimmed,
+    [IPC.SHELL_SET_TOUCH_LOCKED]: handlers.shell.setTouchLocked,
+    [IPC.SHELL_SET_UI_SCALE]: handlers.shell.setUiScale,
+    [IPC.DOCK_GET_STATE]: handlers.dock.getState,
+    [IPC.DOCK_SET_MODE]: handlers.dock.setMode,
+    [IPC.DOCK_SET_AUTO_SNAP_QQ]: handlers.dock.setAutoSnapQq,
+    [IPC.DOCK_UPDATE_SLOT_RECT]: handlers.dock.updateSlotRect,
+    [IPC.DOCK_UPDATE_AGENT_SLOT_RECT]: handlers.dock.updateAgentSlotRect,
+    [IPC.DOCK_DISCOVER]: handlers.dock.discover,
+    [IPC.DOCK_ATTACH]: handlers.dock.attach,
+    [IPC.DOCK_ATTACH_AGENT]: handlers.dock.attachAgent,
+    [IPC.DOCK_RELEASE]: handlers.dock.release,
+    [IPC.DOCK_RELEASE_AGENT]: handlers.dock.releaseAgent,
+    [IPC.DOCK_COLLAPSE_AGENT]: handlers.dock.collapseAgent,
+    [IPC.DOCK_RESTORE]: handlers.dock.restore,
+    [IPC.METRICS_GET_LATEST]: handlers.metrics.getLatest,
+    [IPC.AGENTS_LIST]: handlers.agents.list,
+    [IPC.AGENTS_FOCUS]: handlers.agents.focus,
+    [IPC.AGENTS_OPEN_LINK]: handlers.agents.openLink,
+    [IPC.HOME_GET_STATE]: handlers.home.getState,
+    [IPC.HOME_REFRESH]: handlers.home.refresh,
+    [IPC.HOME_SAVE_TILES]: handlers.home.saveTiles,
+    [IPC.HOME_EXECUTE]: handlers.home.execute,
+    [IPC.HOME_CONFIGURE_HA]: handlers.home.configureHa,
+    [IPC.HOME_CLEAR_HA_TOKEN]: handlers.home.clearHaToken,
+    [IPC.HOME_SWITCH_PROVIDER]: handlers.home.switchProvider,
+    [IPC.SETTINGS_GET]: handlers.settings.get,
+    [IPC.SETTINGS_SAVE]: handlers.settings.save,
+    [IPC.APPS_LIST]: handlers.apps.list,
+    [IPC.APPS_SAVE]: handlers.apps.save,
+    [IPC.APPS_LAUNCH]: handlers.apps.launch,
+    [IPC.APPS_BROWSE]: handlers.apps.browseFile,
+    [IPC.APPS_DISCOVER]: handlers.apps.discoverShortcuts,
+    [IPC.MEDIA_COMMAND]: handlers.media.send
+  } satisfies Record<Request, (...args: never[]) => unknown>
+  const expected = new URL(rendererUrl)
+  for (const [channel, handler] of Object.entries(routes)) {
+    ipcMain.handle(channel, (event, ...args) => {
+      if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) {
+        throw new Error('拒绝非主页面请求')
+      }
+      const sender = new URL(event.senderFrame.url)
+      if (sender.origin !== expected.origin || sender.protocol !== expected.protocol ||
+        (!devUrl && sender.pathname !== expected.pathname)) throw new Error('页面来源不匹配')
+      return Reflect.apply(handler, undefined, args)
+    })
+  }
+
+  tray = new Tray(trayIcon())
+  tray.on('double-click', () => win.show())
+  updateTray()
+  screen.on('display-added', fit)
+  screen.on('display-removed', fit)
+  screen.on('display-metrics-changed', fit)
+  const keepDockedOnTop = (): void => {
+    dock.raise()
+    setTimeout(() => dock.raise(), 40)
+  }
+  win.on('focus', keepDockedOnTop)
+  win.on('show', keepDockedOnTop)
+  win.on('restore', () => { void dock.realign() })
+  win.on('moved', () => { void dock.realign() })
+  if (process.platform === 'win32') {
+    // Re-stack docked window immediately even on repeat clicks when workbench is already focused.
+    win.hookWindowMessage(0x0021, keepDockedOnTop) // WM_MOUSEACTIVATE
+  }
+  win.once('ready-to-show', () => {
+    win.setBounds(display.bounds)
+    win.setAlwaysOnTop(true, 'floating')
+    win.showInactive()
+    changed()
+  })
+  win.webContents.on('did-finish-load', () => {
+    cssKey = undefined
+    if (settings.uiScale !== 1) void applyScale()
+  })
+  // Restore synchronously before Electron tears down the window or native services.
+  let closing = false
+  function cleanup(): void {
+    if (closing) return
+    closing = true
+    screen.off('display-added', fit)
+    screen.off('display-removed', fit)
+    screen.off('display-metrics-changed', fit)
+    globalShortcut.unregisterAll()
+    dock.restore()
+    metrics.stop()
+    agents.stop()
+    home.stop()
+    tray?.destroy()
+  }
+  app.on('before-quit', cleanup)
+  win.on('close', cleanup)
+  win.on('closed', () => { main = undefined })
+  metrics.start()
+  agents.start({
+    webhookEnabled: initialPrefs.agent.webhookEnabled,
+    webhookPort: initialPrefs.agent.webhookPort
+  })
+  void home.refresh()
+  if (devUrl) void win.loadURL(devUrl)
+  else void win.loadFile(rendererFile)
+}
+
+if (!app.requestSingleInstanceLock()) app.quit()
+else {
+  app.on('second-instance', () => main?.show())
+  app.on('window-all-closed', () => app.quit())
+  void app.whenReady().then(start)
+}

@@ -1,0 +1,391 @@
+/**
+ * Shared IPC contracts and domain models for 副屏助手 (Subscreen Assistant).
+ * Frozen interface boundary between Main (Win32 / HA / Metrics / Agents),
+ * Preload (allowlisted bridge), and Renderer (React 200% DPI UI).
+ */
+
+export interface DipRect {
+  readonly kind: 'dip'
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface PhysicalRect {
+  readonly kind: 'physical'
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/* ==================== Display & App Shell ==================== */
+
+export interface DisplayInfo {
+  id: number
+  label: string
+  isPrimary: boolean
+  scaleFactor: number
+  bounds: DipRect
+  workArea: DipRect
+  isCurrentTarget: boolean
+}
+
+export type DisplayFitMode = 'fullscreen' | 'workArea'
+
+export interface ShellState {
+  displays: DisplayInfo[]
+  targetDisplayId: number
+  fitMode: DisplayFitMode
+  alwaysOnTop: boolean
+  dimmed: boolean
+  touchLocked: boolean
+  uiScale: number
+  shortcuts: {
+    qqToggle: string
+    pipToggle: string
+    agentToggle: string
+    qqRegistered: boolean
+    pipRegistered: boolean
+    agentRegistered: boolean
+  }
+}
+
+/* ==================== Win32 Dock Manager ==================== */
+
+export type DockTargetKind = 'qq' | 'pip' | 'agent'
+
+export interface WindowCandidate {
+  hwnd: string
+  pid: number
+  title: string
+  className: string
+  executable: string
+  kind: DockTargetKind | 'other'
+  isVisible: boolean
+  isMinimized: boolean
+  isTopMost: boolean
+  rectPx: PhysicalRect
+}
+
+export interface DockState {
+  mode: 'qq' | 'video'
+  attachedKind: 'qq' | 'pip' | null
+  attachedWindow: WindowCandidate | null
+  agentWindow: WindowCandidate | null
+  hasSnapshot: boolean
+  slotRectDip: DipRect | null
+  agentSlotRectDip: DipRect | null
+  autoSnapQq: boolean
+  lastMessage: string | null
+  lastError: string | null
+  sizeWarning: string | null
+}
+
+export interface DockResult {
+  ok: boolean
+  state: DockState
+  warning?: string
+  error?: string
+}
+
+/* ==================== System Metrics ==================== */
+
+export interface MetricsSnapshot {
+  timestamp: number
+  cpuPercent: number
+  cpuTempC: number | null
+  gpuPercent: number | null
+  gpuTempC: number | null
+  memUsedGb: number
+  memTotalGb: number
+  memPercent: number
+  netDownMbps: number
+  netUpMbps: number
+}
+
+/* ==================== AI Agents ==================== */
+
+export type AgentProvider = 't3' | 'codex' | 'claude' | 'antigravity' | 'dsh' | 'cursor' | 'other'
+export type AgentStatus =
+  | 'waiting_approval'
+  | 'waiting_input'
+  | 'running'
+  | 'completed'
+  | 'error'
+  | 'idle'
+  | 'unknown'
+export type AgentDataSource = 'api' | 'hook' | 'process' | 'mock'
+
+export interface AgentSession {
+  id: string
+  provider: AgentProvider
+  title: string
+  project?: string
+  summary: string
+  status: AgentStatus
+  source: AgentDataSource
+  updatedAt: number
+  hwnd?: string
+  deepLink?: string
+  capabilities: {
+    focus: boolean
+    sendMessage: boolean
+    approve: boolean
+  }
+}
+
+/* ==================== Smart Home (HA + MiHome Ready) ==================== */
+
+export type SmartHomeProviderId = 'homeassistant' | 'mijia' | 'mock'
+
+export type HomeDomain =
+  | 'light'
+  | 'switch'
+  | 'fan'
+  | 'climate'
+  | 'cover'
+  | 'media_player'
+  | 'scene'
+  | 'script'
+  | 'input_boolean'
+  | 'other'
+
+export type EntityAvailability = 'online' | 'offline' | 'unknown'
+
+export interface HomeEntity {
+  id: string // Logical entityRef (e.g. ha:light.desk_lamp)
+  provider: SmartHomeProviderId
+  platformEntityId: string
+  name: string
+  domain: HomeDomain
+  room?: string
+  isOn: boolean
+  rawState: string
+  availability: EntityAvailability
+  isSensitive?: boolean // e.g. PC power switch / lock / dryer — optional confirm hint
+  attributes?: {
+    brightnessPct?: number
+    temperature?: number
+    targetTemperature?: number
+    hvacMode?: string
+  }
+}
+
+export interface HomeTileConfig {
+  id: string
+  entityRef: string
+  label: string
+  icon: string
+  order: number
+  confirm?: boolean
+}
+
+export interface HomeConnectionStatus {
+  activeProvider: SmartHomeProviderId
+  connected: boolean
+  haUrl: string
+  hasToken: boolean
+  locationName?: string
+  version?: string
+  entityCount: number
+  lastError: string | null
+  mijiaStatus: 'unconfigured' | 'ready' | 'error'
+}
+
+export interface HomeStateSnapshot {
+  connection: HomeConnectionStatus
+  entities: HomeEntity[]
+  tiles: HomeTileConfig[]
+}
+
+export interface HomeCommand {
+  entityRef: string
+  action: 'turn_on' | 'turn_off' | 'toggle'
+}
+
+export interface HomeCommandResult {
+  ok: boolean
+  entityRef: string
+  newState?: boolean
+  error?: string
+}
+
+/* ==================== Quick App / Game Launcher ==================== */
+
+export type QuickAppIcon = 'game' | 'app' | 'code' | 'browser' | 'chat' | 'music' | 'tool'
+
+export interface QuickAppItem {
+  id: string
+  label: string
+  target: string // Absolute path (.exe / .lnk / .bat) or protocol URL (steam://, https://)
+  icon: QuickAppIcon
+  order: number
+}
+
+export interface DiscoveredShortcut {
+  label: string
+  target: string
+  source: 'desktop' | 'startmenu'
+  suggestedIcon: QuickAppIcon
+}
+
+/* ==================== Optional API & App Preferences ==================== */
+
+export interface AppPreferences {
+  smartHome: {
+    provider: SmartHomeProviderId
+    haUrl: string
+    mijiaPythonPath: string
+    mijiaAuthPath: string
+  }
+  agent: {
+    webhookEnabled: boolean
+    webhookPort: number
+    t3McpEndpoint: string
+  }
+  dock: {
+    autoSnapQq: boolean
+    qqShortcut: string
+    pipShortcut: string
+    agentShortcut: string
+  }
+}
+
+/* ==================== Media Control ==================== */
+
+export type MediaCommand = 'play_pause' | 'next' | 'prev' | 'volume_up' | 'volume_down' | 'mute'
+
+/* ==================== IPC Channels ==================== */
+
+export const IPC = {
+  // Shell & Display
+  SHELL_GET_STATE: 'shell:get-state',
+  SHELL_SET_DISPLAY: 'shell:set-display',
+  SHELL_SET_FIT_MODE: 'shell:set-fit-mode',
+  SHELL_SET_ALWAYS_ON_TOP: 'shell:set-always-on-top',
+  SHELL_SET_DIMMED: 'shell:set-dimmed',
+  SHELL_SET_TOUCH_LOCKED: 'shell:set-touch-locked',
+  SHELL_SET_UI_SCALE: 'shell:set-ui-scale',
+  SHELL_STATE_CHANGED: 'shell:state-changed',
+
+  // Dock
+  DOCK_GET_STATE: 'dock:get-state',
+  DOCK_SET_MODE: 'dock:set-mode',
+  DOCK_SET_AUTO_SNAP_QQ: 'dock:set-auto-snap-qq',
+  DOCK_UPDATE_SLOT_RECT: 'dock:update-slot-rect',
+  DOCK_UPDATE_AGENT_SLOT_RECT: 'dock:update-agent-slot-rect',
+  DOCK_DISCOVER: 'dock:discover',
+  DOCK_ATTACH: 'dock:attach',
+  DOCK_ATTACH_AGENT: 'dock:attach-agent',
+  DOCK_RELEASE: 'dock:release',
+  DOCK_RELEASE_AGENT: 'dock:release-agent',
+  DOCK_COLLAPSE_AGENT: 'dock:collapse-agent',
+  DOCK_RESTORE: 'dock:restore',
+  DOCK_STATE_CHANGED: 'dock:state-changed',
+
+  // Metrics
+  METRICS_GET_LATEST: 'metrics:get-latest',
+  METRICS_UPDATE: 'metrics:update',
+
+  // Agents
+  AGENTS_LIST: 'agents:list',
+  AGENTS_FOCUS: 'agents:focus',
+  AGENTS_OPEN_LINK: 'agents:open-link',
+  AGENTS_UPDATE: 'agents:update',
+
+  // Smart Home
+  HOME_GET_STATE: 'home:get-state',
+  HOME_REFRESH: 'home:refresh',
+  HOME_SAVE_TILES: 'home:save-tiles',
+  HOME_EXECUTE: 'home:execute',
+  HOME_CONFIGURE_HA: 'home:configure-ha',
+  HOME_CLEAR_HA_TOKEN: 'home:clear-ha-token',
+  HOME_SWITCH_PROVIDER: 'home:switch-provider',
+  HOME_STATE_CHANGED: 'home:state-changed',
+
+  // Settings
+  SETTINGS_GET: 'settings:get',
+  SETTINGS_SAVE: 'settings:save',
+
+  // Quick Apps / Games
+  APPS_LIST: 'apps:list',
+  APPS_SAVE: 'apps:save',
+  APPS_LAUNCH: 'apps:launch',
+  APPS_BROWSE: 'apps:browse',
+  APPS_DISCOVER: 'apps:discover',
+
+  // Media
+  MEDIA_COMMAND: 'media:command'
+} as const
+
+/* ==================== Preload API ==================== */
+
+export interface AssistantApi {
+  shell: {
+    getState: () => Promise<ShellState>
+    setDisplay: (displayId: number) => Promise<ShellState>
+    setFitMode: (mode: DisplayFitMode) => Promise<ShellState>
+    setAlwaysOnTop: (value: boolean) => Promise<ShellState>
+    setDimmed: (value: boolean) => Promise<ShellState>
+    setTouchLocked: (value: boolean) => Promise<ShellState>
+    setUiScale: (scale: number) => Promise<ShellState>
+    onStateChanged: (cb: (state: ShellState) => void) => () => void
+  }
+  dock: {
+    getState: () => Promise<DockState>
+    setMode: (mode: 'qq' | 'video') => Promise<DockState>
+    setAutoSnapQq: (enabled: boolean) => Promise<DockState>
+    updateSlotRect: (rect: DipRect) => Promise<void>
+    updateAgentSlotRect: (rect: DipRect) => Promise<void>
+    discover: (kind?: DockTargetKind) => Promise<WindowCandidate[]>
+    attach: (kind: 'qq' | 'pip', hwnd?: string) => Promise<DockResult>
+    attachAgent: (hwnd: string) => Promise<DockResult>
+    release: () => Promise<DockState>
+    releaseAgent: () => Promise<DockState>
+    collapseAgent: () => Promise<DockState>
+    restore: () => Promise<DockState>
+    onStateChanged: (cb: (state: DockState) => void) => () => void
+  }
+  metrics: {
+    getLatest: () => Promise<MetricsSnapshot>
+    onUpdate: (cb: (snapshot: MetricsSnapshot) => void) => () => void
+  }
+  agents: {
+    list: () => Promise<AgentSession[]>
+    focus: (id: string) => Promise<{ ok: boolean; error?: string }>
+    openLink: (url: string) => Promise<void>
+    onUpdate: (cb: (sessions: AgentSession[]) => void) => () => void
+  }
+  home: {
+    getState: () => Promise<HomeStateSnapshot>
+    refresh: () => Promise<HomeStateSnapshot>
+    saveTiles: (tiles: HomeTileConfig[]) => Promise<HomeTileConfig[]>
+    execute: (command: HomeCommand) => Promise<HomeCommandResult>
+    configureHa: (config: { url: string; token?: string }) => Promise<HomeStateSnapshot>
+    clearHaToken: () => Promise<HomeStateSnapshot>
+    switchProvider: (provider: SmartHomeProviderId) => Promise<HomeStateSnapshot>
+    onStateChanged: (cb: (snapshot: HomeStateSnapshot) => void) => () => void
+  }
+  settings: {
+    get: () => Promise<AppPreferences>
+    save: (prefs: AppPreferences) => Promise<AppPreferences>
+  }
+  apps: {
+    list: () => Promise<QuickAppItem[]>
+    save: (items: QuickAppItem[]) => Promise<QuickAppItem[]>
+    launch: (id: string) => Promise<{ ok: boolean; error?: string }>
+    browseFile: () => Promise<{ label: string; target: string } | null>
+    discoverShortcuts: () => Promise<DiscoveredShortcut[]>
+  }
+  media: {
+    send: (command: MediaCommand) => Promise<{ ok: boolean }>
+  }
+}
+
+declare global {
+  interface Window {
+    assistant: AssistantApi
+  }
+}
