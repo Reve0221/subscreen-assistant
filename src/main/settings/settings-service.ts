@@ -1,9 +1,10 @@
-import type { AppPreferences, SmartHomeProviderId } from '../../shared/contracts'
+import type { AppPreferences, LayoutOverride, SmartHomeProviderId } from '../../shared/contracts'
 import { readJson, writeJson } from '../storage'
 
 const settingsFile = 'app-settings.json'
 
 const validProviders = new Set<SmartHomeProviderId>(['homeassistant', 'mijia', 'mock'])
+const validLayouts = new Set<LayoutOverride>(['auto', 'portrait', 'ultrabar', 'standard', 'compact'])
 
 export function defaultPreferences(): AppPreferences {
   return {
@@ -20,6 +21,7 @@ export function defaultPreferences(): AppPreferences {
     },
     dock: {
       autoSnapQq: true,
+      layoutOverride: 'auto',
       qqShortcut: 'Ctrl+Alt+Q',
       pipShortcut: 'Ctrl+Alt+V',
       agentShortcut: 'Ctrl+Alt+A'
@@ -67,6 +69,9 @@ export class SettingsService {
       },
       dock: {
         autoSnapQq: typeof dk.autoSnapQq === 'boolean' ? dk.autoSnapQq : def.dock.autoSnapQq,
+        layoutOverride: dk.layoutOverride && validLayouts.has(dk.layoutOverride)
+          ? dk.layoutOverride
+          : def.dock.layoutOverride,
         qqShortcut: cleanStr(dk.qqShortcut, def.dock.qqShortcut, 40) || def.dock.qqShortcut,
         pipShortcut: cleanStr(dk.pipShortcut, def.dock.pipShortcut, 40) || def.dock.pipShortcut,
         agentShortcut: cleanStr(dk.agentShortcut, def.dock.agentShortcut, 40) || def.dock.agentShortcut

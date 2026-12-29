@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Astra 6.3 · 副屏助手多分辨率评审</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:var(--foreground,#233044);font:13px/1.5 var(--font-sans,"Segoe UI"),"Microsoft YaHei UI",sans-serif}
+section{margin:0 0 18px}
+header,.foot,.key{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px}
+h2,h3,p{margin:0}
+h2{font-size:15px;letter-spacing:.02em;line-height:28px}
+h2 span{font-size:12px;margin-right:10px;color:var(--muted-foreground,#777f8e);font-variant-numeric:tabular-nums}
+nav{display:flex;gap:2px;border:1px solid var(--border,#b8bfca);border-radius:var(--radius,8px);padding:2px}
+button{color:var(--muted-foreground,#687486);font:inherit;font-size:12px;background:transparent;border:none;border-radius:calc(var(--radius,8px) - 2px);padding:3px 10px;cursor:pointer}
+button:hover,button[aria-pressed=true]{background:var(--card,#e4ebf5);color:var(--foreground,#17243b);box-shadow:inset 0 0 0 1px var(--border,#b8bfca)}
+button[aria-pressed=true]{font-weight:650}
+.spec,.foot,.key,p{color:var(--muted-foreground,#667387);font-size:12px}
+.spec{margin:4px 0 8px;display:flex;flex-wrap:wrap;gap:1px 14px;font-variant-numeric:tabular-nums}
+.screen{border:3px solid #252b35;box-shadow:0 2px 5px #0002;border-radius:12px;overflow:hidden;background:#090e16}
+svg{display:block;width:100%;height:auto;font-family:"Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums;user-select:none}
+svg [role=button]{cursor:pointer;outline:0}
+svg [role=button]:is(:hover,:focus-visible)>rect:first-child{stroke:#99e7d6;stroke-width:2}
+.foot{margin-top:6px}
+.foot strong{color:var(--foreground,#24324a);font-weight:550}
+.key{margin-bottom:5px}
+h3{font-size:14px;color:var(--foreground,#24324a)}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:12px;line-height:1.5}
+th,td{padding:6px 5px;vertical-align:top;border-bottom:1px solid var(--border,#cad1da)}
+th{font-weight:500;color:var(--muted-foreground,#667387);border-top:1px solid var(--border,#cad1da)}
+td:first-child,th:first-child{padding-left:0;white-space:nowrap}
+td:last-child,th:last-child{padding-right:0}
+p{margin-top:7px}
+@media(max-width:570px){nav{max-width:100%}button{padding:3px 7px}.foot{gap:2px}.spec{font-size:11px}table{font-size:11px}th,td{padding:5px 3px}.key{gap:1px}}
+</style>
+</head>
+<body>
+<main>
+<section>
+<header><h2><span>ASTRA 6.3　01</span>紧凑屏 · 右窗优先</h2><nav aria-label="紧凑屏视图"></nav></header>
+<div class="spec"><span>3840 × 2160　/　300% DPI　→　1280 × 720 DIP</span><span>顶栏 84　·　左 520 / 右 724　·　热区 ≥ 44 × 44</span></div>
+<div class="screen"></div>
+<div class="foot"><strong></strong><span>可用高度 ≤ 672 时，家居与启动各留一行，超出项翻页。</span></div>
+</section>
+<section>
+<header><h2><span>ASTRA 6.3　02</span>标准宽屏 · 双窗并排</h2><nav aria-label="标准宽屏视图"></nav></header>
+<div class="spec"><span>3840 × 2160　/　200% DPI　→　1920 × 1080 DIP</span><span>三栏 464 / 440 / 952　·　热区 ≥ 48 × 48</span></div>
+<div class="screen"></div>
+<div class="foot"><strong></strong><span>点击项目合并左、中栏，Ctrl + Alt + A 返回监控。</span></div>
+</section>
+<section>
+<header><h2><span>ASTRA 6.3　03</span>超宽条屏 · 横向分区</h2><nav aria-label="超宽条屏视图"></nav></header>
+<div class="spec"><span>1920 × 480　/　100% DPI　→　1920 × 480 DIP</span><span>376 / 324 / 340 / 820　·　热区 ≥ 48 × 48</span></div>
+<div class="screen"></div>
+<div class="foot"><strong></strong><span>高度不足时尝试独立聊天，仍不满足则保留原窗。</span></div>
+</section>
+<div class="key"><h3>断点与降级顺序</h3><span>按可用工作区 W × H 依次判断，单位均为 DIP</span></div>
+<table>
+<thead><tr><th>优先级</th><th>进入条件</th><th>家居 / 启动共用区</th><th>外窗与空间不足时的处理</th></tr></thead>
+<tbody>
+<tr><td>① 条屏</td><td>W ≥ 1600 且 W/H ≥ 2.8</td><td>上下各 2 × 2，按行互借</td><td>先收起曲线，再合并监控与项目，右窗独占切换</td></tr>
+<tr><td>② 宽屏</td><td>W ≥ 1600 且 H ≥ 900</td><td>2 × 7，默认 4 行 + 3 行</td><td>两窗最小宽度之和加边距放不下时改用单窗</td></tr>
+<tr><td>③ 紧凑</td><td>其余横屏，含 1366 × 768</td><td>并列各 2 × 2，矮屏各留 1 行</td><td>先压左区至 448，仍不足时用抽屉收纳控制区</td></tr>
+</tbody>
+</table>
+<p>两组各保留 2 × 1，空组只占一行，其余空间让给另一组。QQ 初始预留宽 640（设计值），吸附前核对当前 DPI 下的实测最小宽高，超限就切换单窗或取消吸附。图中数据为示例，点击上方选项或项目可切换视图。</p>
+</main>
+<script>
+'use strict';
+const fg='#e7eef8',mut='#9aaec5',dim='#8296af',mint='#67dfc1',sky='#7ebdff',purple='#bdabff',gold='#f7c27b',panel='#111a27',card='#1a2636',line='#29374b';
+const rect=(x,y,w,h,c,r=0,b='none',sw=1)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${c}" stroke="${b}" stroke-width="${sw}"/>`;
+const txt=(x,y,v,s=20,c=fg,f=500,a='start',font='')=>`<text x="${x}" y="${y}" font-size="${s}" fill="${c}" font-weight="${f}" text-anchor="${a}" ${font?'font-family="'+font+'"':''}>${v}</text>`;
+const path=(d,c='none',stroke='none',w=1)=>`<path d="${d}" fill="${c}" stroke="${stroke}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
+const circ=(x,y,r,c)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/>`;
+const at=(x,y,str,k=1)=>`<g transform="translate(${x},${y}) scale(${k})">${str}</g>`;
+const action=(label,mode,str)=>`<g role="button" tabindex="0" aria-label="${label}" data-switch="${mode}">${str}</g>`;
+const box=(x,y,w,h)=>rect(x,y,w,h,panel,18,line);
+const rule=(x,y,w)=>rect(x,y,w,1.4,line);
+const icons={
+moon:'M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z',
+pin:'M7 3h10l-1 8 3 4H5l3-4ZM12 15v7',
+lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+gear:'M9 4l1-2h4l1 2 2 1 2 .1 2 3-1 2v4l1 2-2 3h-2l-2 1-1 2h-4l-1-2-2-1H5l-2-3 1-2v-4L3 8l2-3h2zM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+prev:'M5 5v14M19 5 8 12l11 7z',next:'M19 5v14M5 5l11 7-11 7z',pause:'M8 5v14M16 5v14',play:'M6 4v16l13-8z',
+agent:'m4 6 6 6-6 6M12 18h8',home:'M3 10l9-7 9 7v11h-7v-7h-4v7H3z',
+apps:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+bulb:'M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9ZM10 21h4',
+lamp:'M7 3h10l4 11H3zM12 14v7M7 21h10M17 14v4',
+fan:'M12 10C7 7 7 1 12 2s4 5 2 9c6-5 10-1 7 3-2 2-4 2-8 0 4 7-1 10-4 7-3-3 0-6 2-8-7 3-11-1-8-4 3-3 6-1 9 1z',
+power:'M12 2v10M6 5a9 9 0 1 0 12 0',
+up:'M5 19 19 5M6 5h13v13',down:'M5 5v14h14M5 19 19 5',
+chat:'M20 12a8 8 0 0 1-9 8l-7 1 1-5A9 9 0 1 1 20 12Z',
+people:'M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 21a8 7 0 0 1 16 0M17 5q6 4 0 7M18 15q4 1 4 6',
+folder:'M2 6q0-2 2-2h6l3 3h7q2 0 2 2v10H2z',
+search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
+face:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M8 14q4 5 8 0M9 9v1M15 9v1',
+picture:'M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M15 8h1',
+cut:'M9 16 20 3M9 8l11 13M10 6a4 4 0 1 1-8 0 4 4 0 1 1 8 0M10 18a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+mic:'M9 5a3 3 0 1 1 6 0v7a3 3 0 1 1-6 0ZM5 10v2a7 7 0 0 0 14 0v-2M12 19v3',
+phone:'M4 3h4l2 5-3 2q2 5 7 7l2-3 5 2v4q-1 3-7 1Q4 17 3 7Z',
+cam:'M2 6h13v12H2zM15 10l7-4v12l-7-4',
+more:'M4 12h.1M12 12h.1M20 12h.1',plus:'M4 12h16M12 4v16',
+steam:'M2 14l6 3 3-1 4-5a5 5 0 1 0-3-3l-4 6-6-3M18 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M6 17a3 3 0 1 0 3-3',
+code:'M4 6l4-2 11 12V8L8 20l-4-2 14-15 4 2v14l-4 2z',
+music:'M9 17V6l11-3v12M9 17a3 3 0 1 1-3-3h3M20 15a3 3 0 1 1-3-3h3',
+game:'M7 6h10q4 0 5 11-1 5-6-1H8q-5 6-6 1Q3 6 7 6ZM6 11h5M8.5 9v4M15 12h.1M18 10h.1',
+globe:'M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20',
+screen:'M2 4h20v14H2zM8 22h8M12 18v4',pip:'M2 4h20v16H2zM12 11h7v6h-7z',
+volume:'M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q7 7 0 14',
+full:'M3 9V3h6M15 3h6v6M3 15v6h6M15 21h6v-6',
+file:'M5 2h9l5 5v15H5zM13 2v6h6M9 13h6M9 17h4',
+check:'M4 12l5 5L20 6',back:'M20 12H4l7-7M4 12l7 7',
+t3:'M2 5h10M7 5v14M15 5h6l-5 6q7 0 5 6-2 4-7 1',
+codex:'m12 2 9 5v10l-9 5-9-5V7zM7 9l4 3-4 3M13 15h4',
+anti:'M2 19 10 5q2-4 4 0l8 14-10-8z',dsh:'M3 7l9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5',
+};
+function ico(key,x,y,size=24,c=mut){return at(x-size/2,y-size/2,path(icons[key],'none',c,key==='more'||key==='pause'?3.4:1.85),size/24)}
+function tag(x,y,w,label,c=mint,s=17){return rect(x,y,w,32,c+'19',10)+txt(x+w/2,y+22,label,s,c,600,'middle')}
+function heading(x,y,label,key,s=21){return ico(key,x+13,y-7,25,mint)+txt(x+37,y,label,s,fg,600)}
+function buttons(x,y,step,sz=24){return ['prev','pause','next','moon','pin','lock','gear'].map((i,n)=>rect(x+n*step-step/2+2,y-step/2+2,step-4,step-4,n===1?'#21403e':n===4?'#21324b':card,12)+ico(i,x+n*step,y,sz,n===1?mint:n===4?sky:fg)).join('')}
+const agents=[['T3 Code','t3','待确认',gold,'副屏助手'],['Codex','codex','运行中',mint,'窗口吸附'],['Antigravity','anti','待命',purple,'交互草图'],['DSH','dsh','已完成',sky,'构建检查']];
+const homes=[['书桌灯','lamp',gold],['氛围灯','bulb',purple],['风扇','fan',mut],['插座','power',mut],['屏幕灯','bulb',sky],['吊灯','lamp',mut],['排气扇','fan',mut],['音箱','volume',mint]];
+const apps=[['Steam','steam',sky],['VS Code','code','#74cbff'],['音乐','music','#fa96aa'],['游戏库','game',purple],['浏览器','globe',mint],['文件夹','folder',gold],['终端','agent',mint],['相册','picture',purple],['录屏','cam',sky],['文档','file',mut],['播放器','play',gold],['设置','gear',mut]];
+const metrics=[['CPU','32','%',mint],['GPU','58','%',sky],['内存','64','%',purple],['↓ 网速','8.6','MB/s',gold]];
+function graph(x,y,w,h,n){
+ const c=metrics[n][3],a=[.3,.35,.6,.34,.4,.43,.36,.43,.38,.8,.62,.7,.34,.25,.33,.36,.65,.4,.59,.66,.72,.4,.4,.43,.34,.56,.39,.46,.42,.54];
+ const d=a.map((v,i)=>(i?'L':'M')+(x+w*i/(a.length-1))+' '+(y+h*(1-a[(i+n*7)%a.length]))).join('');
+ return path(d+' V'+(y+h)+' H'+x+'Z',c+'1a')+path(d,'none',c,2.4)
+}
+function tiles(x,y,w,h,rows,isHome,fs=19){
+ let out='',gap=9,tw=(w-gap)/2,th=(h-gap*(rows-1))/rows;
+ (isHome?homes:apps).slice(0,rows*2).forEach(([name,key,c],i)=>{
+ const xx=x+i%2*(tw+gap),yy=y+Math.floor(i/2)*(th+gap),on=isHome&&c!==mut,cy=yy+th/2;
+ out+=rect(xx,yy,tw,th,on?c+'19':card,12,on?c+'45':line)+ico(key,xx+tw*.17,cy,fs*1.32,c)+txt(xx+tw*.32,cy+fs*.34,name,fs,on?c:fg,550);
+ if(isHome)out+=circ(xx+tw-14,yy+14,4.1,on?c:'#4a596f')
+ });return out
+}
+
+// All scenes are drawn in logical desktop coordinates.
+function scenery(id,w,h,night=false){
+ let uid=0,seed=240;
+ const rand=()=>((seed=seed*16807%2147483647)/2147483647);
+ let defs='';
+ function grad(colors,horizontal=false){
+ const k=id+'g'+uid++;
+ defs+='<linearGradient id="'+k+'" x2="'+(horizontal?1:0)+'" y2="'+(horizontal?0:1)+'">'+colors.map((z,i)=>'<stop offset="'+i/(colors.length-1)+'" stop-color="'+z+'"/>').join('')+'</linearGradient>';
+ return 'url(#'+k+')'
+ }
+ const skyC=grad(night?['#132a54','#396699','#c48e98','#f6c199']:['#485398','#bb8099','#ffa581','#ffdd9b']);
+ const water=grad(night?['#649fb2','#285979','#102238']:['#ffbf90','#9f7090','#3a4568']);
+ let z=rect(0,0,900,500,skyC);
+ for(let i=0;i<92;i++)z+=circ(rand()*900,rand()*155,rand()*1.25,'#fff6edaa');
+ z+=circ(558,175,99,'#ffd0af15')+circ(558,175,75,'#ffd0af25')+circ(558,175,54,night?'#fff1cd':'#fff3c4');
+ for(let i=0;i<30;i++){
+ const x=rand()*920,y=60+rand()*156,l=24+rand()*152;
+ z+=path(`M${x} ${y}l${l*.65} -5 ${l*.35} 5 -${l*.8} 2z`,'#ffdfc525')
+ }
+ z+=path('M0 220 160 135 244 186 301 144 391 208 453 176 494 206 570 248 643 192 676 207 788 122 900 168V350H0Z',night?'#60658a':'#b66f82');
+ z+=path('M0 214 89 169 140 185 243 78 286 139 311 120 400 220 419 205 530 290 596 260 715 153 786 218 900 112V350H0Z',night?'#384e76':'#79587e');
+ z+=path('M114 214 243 78 286 139 311 120 365 183 313 145 306 171 263 136 251 156 234 114 206 167 207 142Z M638 222 715 153 768 201 715 177 700 205 700 183Z',night?'#adc7da':'#efaa9c');
+ z+=path('M0 189 82 211 130 198 204 234 284 216 327 245 384 246 490 298H900V151L790 196 724 239 650 253 590 286 510 309H0Z',night?'#274361':'#5c4c71');
+ z+=rect(0,302,900,198,water);
+ for(let i=0;i<100;i++){let y=305+rand()*190;z+=rect(rand()*900,y,7+rand()*80,.75+rand(),i%3?'#ffdec938':'#14294830')}
+ for(let i=0;i<55;i++){let y=rand()*185,l=3+rand()*(y*.48+20);z+=rect(556-l/2+(rand()-.5)*(y*.45+17),y+303,l,1+rand()*2,'#ffe5bf65')}
+ function fir(x,y,h,c){return at(x,y,path('M-1 0V-15L-15-12 -7-27 -13-25 -6-40 -10-39 -4-51 -7-50 0-70 7-50 4-51 10-39 6-40 13-25 7-27 15-12 1-15V0Z',c),h/70)}
+ for(const side of [0,1]){
+ const clr=night?'#1b354d':'#3a385a';
+ let f=path('M0 214 145 262 238 299 314 304 412 328H0Z',clr);
+ for(let i=0;i<68;i++){const x=rand()*368;f+=fir(x,Math.min(324,217+x*.34),rand()*44+12,clr)}
+ z+=side?'<g transform="translate(985,-12) scale(-1,1)">'+f+'</g>':f
+ }
+ z+=path('M0 298 135 337 245 352 315 375 436 388 489 436 596 463 652 500H0Z M900 340 811 358 765 376 786 397 693 417 634 447 567 500H900Z','#14283b');
+ for(let i=0;i<35;i++){const x=rand()*310;z+=fir(x,319+x*.19,35+rand()*(220-x*.62),'#14283b')}
+ z+=path('M0 395 184 412 312 401 442 443 463 470 561 500H0Z M900 416 740 432 642 471 575 500H900Z','#0c182c');
+ for(let i=0;i<24;i++){const x=760+rand()*150;z+=fir(x,391+rand()*50,60+rand()*(x-712),'#0d2033')}
+ for(const [x,y,k] of [[74,444,312],[25,458,350],[148,479,228],[859,470,275],[895,454,342]])z+=fir(x,y,k,'#0c182c');
+ const tower=path('M-21 3 -11-110H10L22 3M-15-58 18-16M15-58 -18-16M-15-58 12-93M15-58 -12-93','none','#101c2d',5)+rect(-25,-135,50,32,'#13223a')+rect(-21,-131,42,16,'#ffbb67')+path('M-35-135 0-151 35-135Z M-36-107H36V-101H-36Z','#102038')+path('M-8-135V-112M9-135V-112M9-144V-176M-37-107V-117H37V-107M-20-8 34-98','none','#101c2d',3)+circ(9,-176,2.5,'#ffac74');
+ z+=at(712,420,tower,1.12)+path('M724 260Q783 322 900 286','none','#151f31',1.5);
+ for(let i=0;i<6;i++)z+=at(395+rand()*104,93+rand()*65,path('M-7-2Q-1-2 0 2Q2-3 8-5','none','#30304b',1.5),.45+rand()*.8);
+ return `<svg width="${w}" height="${h}" viewBox="0 0 900 500" preserveAspectRatio="xMidYMid slice"><defs>${defs}</defs>${z}</svg>`
+}
+function avatar(x,y,n,size=44){
+ let c=[mint,'#ffbe86',purple,sky,'#eb94b3'][n%5];
+ let z=circ(24,24,24,c)+path('M7 40Q11 30 24 30T41 40Q25 56 7 40','#304161')+circ(24,22,12,'#ffe1c1')+path(n%2?'M11 26Q5 5 25 6Q42 6 37 24L31 16Q24 22 17 17Z':'M11 25Q5 10 19 8L15 4Q35 3 37 15L36 26 31 18 28 21 21 16 16 18Z','#26314b')+circ(20,23,1.35,'#162337')+circ(29,23,1.35,'#162337')+path('M22 27q2 2 5 0','none','#bf7554',1.3);
+ return at(x,y,z,size/48)
+}
+function chat(idx,x,y,w,h,large=false){
+ const s=large?1.13:1,W=w/s,H=h/s,head=large?86:72;
+ let z=rect(0,0,W,H,'#141d2a',16)+rect(W/2-42,5,84,4,'#4c6178',2);
+ z+=avatar(20,15,large?2:1,44)+txt(80,44,large?'副屏助手 · 设计组':'周末徒步小队',22,fg,650)+txt(large?270:230,44,large?'(8)':'(5)',18,mut);
+ ['phone','cam','more'].forEach((k,i)=>z+=ico(k,W-143+51*i,37,24,i===2?fg:mut));
+ z+=rule(0,head,W)+txt(W/2,head+32,'今天  21:36',16,dim,500,'middle');
+ function msg(top,name,text,width,n,self=false){
+ const dx=self?W-80-width:80;
+ z+=avatar(self?W-63:19,top,n)+txt(self?W-80:80,top+15,name,16,mut,500,self?'end':'start')+rect(dx,top+26,width,47,self?'#285b90':'#233145',13)+txt(dx+16,top+57,text,19,fg,500)
+ }
+ if(idx===2){
+ msg(114,'小满','明天从北线出发？沿湖走到观景台。',344,1);
+ msg(218,'我','好，七点半在入口集合。',246,0,true)
+ }else if(!large){
+ msg(119,'小满','明天从北线出发？沿湖走到观景台。',344,1);
+ const clip='photo'+idx,ph=H<580?108:150;
+ z+='<clipPath id="'+clip+'">'+rect(80,203,312,ph,'white',12)+'</clipPath><g clip-path="url(#'+clip+')">'+at(80,203,scenery(clip,312,ph))+'</g>';
+ msg(218+ph,'我','好，七点半在入口集合。',246,0,true)
+ }else{
+ msg(141,'阿屿','新版布局已经整理好了。',244,2);
+ z+=rect(80,229,355,100,card,14,line)+rect(97,248,60,60,'#304c70',12)+ico('file',127,278,34,sky)+txt(174,271,'多屏布局评审.pdf',21)+txt(174,303,'3.6 MB  ·  已接收',17,mut)+ico('down',405,279,21,mut);
+ msg(368,'我','收到，我来测一下 300% 缩放。',306,0,true);
+ msg(493,'林一','切换项目时，右侧聊天还能保留吗？',343,3);
+ msg(610,'我','可以，展开只占用左侧两栏。',282,0,true)
+ }
+ const base=H-(large?183:125);
+ z+=rule(0,base,W);
+ ['face','picture','folder','cut','mic'].forEach((k,i)=>z+=ico(k,33+49*i,base+32,24,mut));
+ z+=ico('full',W-31,base+32,21,mut)+txt(24,base+83,'输入消息…',18,dim)+rect(W-118,H-58,98,43,'#244e79',10)+txt(W-69,H-30,'发送',18,'#b1d6ff',550,'middle');
+ return at(x,y,z,s)
+}
+function qq(idx,x,y,w,h){
+ let z=box(x,y,w,h);
+ if(idx!==1)return z+chat(idx,x+1,y+1,w-2,h-2);
+ const left=304;
+ let l=rect(0,0,left+15,h,'#111a27',16)+rect(15,20,274,58,card,14)+ico('search',44,49,24)+txt(69,57,'搜索',21,mut)+ico('plus',258,49,25);
+ const rows=[['设计组','可以，展开只占用…','21:38'],['周末徒步小队','小满：[图片]','21:36'],['文件传输助手','[文件] 发布记录','20:19'],['林一','明天见！','19:24'],['桌面研究社','本周的桌面分享','17:48'],['阿屿','收到','16:22'],['项目讨论','测试已完成','15:06']];
+ rows.forEach(([a,b,t],i)=>{
+ const yy=100+i*113;
+ l+=rect(12,yy,280,103,i===0?'#21395a':'none',14)+avatar(27,yy+23,[2,1,3,3,4,2,0][i],54)+txt(96,yy+42,a,20,fg,600)+txt(96,yy+75,b,18,mut)+txt(275,yy+41,t,16,mut,450,'end');
+ if(i===1)l+=circ(272,yy+69,11,sky)+txt(272,yy+74,'2',14,'#102036',700,'middle')
+ });
+ l+=rule(14,h-94,274)+avatar(24,h-75,0,53)+ico('chat',121,h-49,30,sky)+ico('people',188,h-49,30)+ico('folder',256,h-49,30);
+ return z+at(x,y,l)+chat(idx,x+left,y,w-left,h,true)
+}
+function video(idx,x,y,w,h){
+ const fill=idx===2,hh=fill?h:Math.round(w*9/16),top=(h-hh)/2;
+ const clip='film'+idx;
+ let z=rect(0,0,w,h,panel,18,line)+'<clipPath id="'+clip+'">'+rect(0,0,w,h,'white',18)+'</clipPath><g clip-path="url(#'+clip+')">'+at(0,top,scenery('film'+idx,w,hh,true))+'</g>';
+ if(!fill)z+=txt(25,top*.53+8,'攻略视频',25,fg,600)+tag(w-150,top*.53-14,122,'精简播放',mint,19);
+ const t=top+hh;
+ z+=rect(24,top+20,fill?285:238,50,'#071422c9',13)+ico('pip',52,top+45,25,mint)+txt(79,top+53,fill?'画中画  /  北境瞭望塔':'北境瞭望塔 · 路线',21,fg,600);
+ z+=rect(21,t-103,w-42,84,'#07101cd9',14)+rect(41,t-88,w-82,5,'#465569',3)+rect(41,t-88,(w-82)*.37,5,mint,3)+circ(41+(w-82)*.37,t-85,7,mint);
+ z+=ico('pause',58,t-49,25,fg)+ico('volume',118,t-49,26,fg)+txt(156,t-42,'04:18  /  11:36',20,fg,600)+txt(w-152,t-42,'1.0×',20,fg,600,'middle')+ico('gear',w-99,t-49,25,fg)+ico('full',w-48,t-49,23,fg);
+ if(!fill)z+=txt(25,t+(h-t)/2+7,'第 03 章　沿湖小径与隐藏补给点',23,fg,600)+txt(w-27,t+(h-t)/2+7,'1080P',20,mut,550,'end');
+ return at(x,y,z)
+}
+
+function agentRow(index,x,y,w,h,style){
+ const [name,key,state,c,project]=agents[index];
+ const big=style==='big',small=style==='small';
+ let z=rect(0,0,w,h,index===0?'#29272a':card,14,index===0?'#5d4935':'#2c3a4c');
+ if(small){
+ z+=rect(12,14,42,42,c+'1c',12)+ico(key,33,35,27,c)+txt(66,36,name,21,fg,650)+ico('up',w-23,25,18,mut)+circ(72,65,5,c)+txt(86,71,state,17,c,550);
+ }else{
+ const cy=h/2,size=big?55:46;
+ z+=rect(14,cy-size/2,size,size,c+'1d',14)+ico(key,14+size/2,cy,big?32:28,c)+txt(size+28,cy-3,name,big?25:22,fg,600)+txt(size+28,cy+(big?28:25),project,big?20:17,mut);
+ z+=tag(w-(big?113:92),cy-16,big?95:81,state,c,big?20:17)
+ }
+ return action('展开 '+name,'agent'+index,at(x,y,z))
+}
+function topBar(){
+ let z=box(12,12,1256,84)+txt(32,67,'21:38',42,fg,600)+txt(161,46,'12 / 29',16,mut,600)+txt(161,69,'星期二',16,mut);
+ metrics.forEach(([name,num,unit,c],n)=>{
+ const x=248+n*154;
+ z+=rect(x-13,28,1.5,52,line)+txt(x,44,name,16,mut,600)+txt(x,75,num,26,fg,650)+txt(x+(n===3?42:35),74,unit,14,mut)+graph(x+(n===3?80:61),34,n===3?52:65,39,n)
+ });
+ return z+buttons(905,54,52)
+}
+function compact(mode,prior){
+ const work=mode==='work'||(prior==='work'&&mode.startsWith('agent')),dh=work?48:0;
+ let z=topBar()+box(12,108,520,280)+heading(30,148,'AI Agent','agent',23)+txt(510,147,'4 个项目',17,mut,500,'end');
+ for(let i=0;i<4;i++)z+=agentRow(i,28+(i%2)*249,167+Math.floor(i/2)*104,239,94,'small');
+ z+=box(12,400,520,308-dh)+heading(29,444,'智能家居','home')+heading(285,444,'快捷启动','apps')+rect(271,421,1.5,263-dh,line);
+ for(let i=0;i<2;i++){
+ const dx=28+i*258;
+ z+=tiles(dx,467,228,work?124:222,work?1:2,!i,17);
+ if(work)z+=circ(dx+104,619,5,mint)+circ(dx+124,619,5,dim)
+ }
+ if(work){
+ z+=rect(0,672,1280,48,'#172332')+rule(0,672,1280);
+ ['apps','search','folder','globe','agent','chat'].forEach((i,k)=>z+=ico(i,524+k*47,696,24,[sky,fg,gold,mint,purple,sky][k]));
+ z+=ico('volume',1140,696,21)+txt(1255,701,'21:38',17,fg,500,'end');
+ }
+ return z+(mode.startsWith('agent')?editor(0,544,108,724,600-dh,+mode.slice(-1)):mode==='video'?video(0,544,108,724,600):qq(0,544,108,724,600-dh))
+}
+function monitor(x,y,w,h,wide=false){
+ let z=box(x,y,w,h),sz=wide?58:54;
+ let q=txt(20,67,'21:38',sz,fg,600)+txt(w-21,40,'12 月 29 日',wide?20:19,fg,550,'end')+txt(w-21,68,'星期二',18,mut,500,'end');
+ const gap=10,tw=(w-46)/2,th=(h-182)/2;
+ metrics.forEach(([name,num,unit,c],i)=>{
+ const xx=18+i%2*(tw+gap),yy=91+Math.floor(i/2)*(th+gap);
+ q+=rect(xx,yy,tw,th,card,14)+txt(xx+15,yy+28,name,wide?21:19,mut,550)+txt(xx+15,yy+79,num,wide?36:33,fg,600)+txt(xx+(i===3?80:69),yy+77,unit,18,mut)+graph(xx+12,yy+th-46,tw-24,40,i)
+ });
+ const step=(w-12)/7;
+ q+=buttons(6+step/2,h-40,step,wide?29:24);
+ return z+at(x,y,q)
+}
+function dashboard(empty=false){
+ let z=box(16,16,464,552)+heading(38,67,'AI Agent','agent',28)+tag(350,40,105,'4 在线',mint,20);
+ for(let i=0;i<4;i++)z+=agentRow(i,34,96+i*115,428,103,'big');
+ z+=monitor(16,584,464,480,true)+box(496,16,440,1048);
+ if(empty){
+ z+=heading(518,70,'智能家居','home',26)+txt(914,68,'未配置',19,mut,500,'end');
+ for(let i=0;i<2;i++)z+=rect(514+i*206.5,97,197.5,116,card,14,line)+ico('plus',613+i*206.5,139,29,mut)+txt(613+i*206.5,181,'添加设备',21,mut,550,'middle');
+ return z+heading(518,271,'快捷启动','apps',26)+txt(914,270,'12 项',19,mut,500,'end')+tiles(514,297,404,748,6,false,23)
+ }
+ z+=heading(518,70,'智能家居','home',26)+txt(914,68,'4 / 8 开启',19,mut,500,'end')+tiles(514,97,404,509,4,true,23);
+ z+=heading(518,671,'快捷启动','apps',26)+txt(914,670,'6 项',19,mut,500,'end')+tiles(514,698,404,347,3,false,23);
+ return z
+}
+function editor(idx,x,y,w,h,n){
+ const [name,key,state,c,project]=agents[n],big=idx===1;
+ const q=idx===2?0.93:big?1:.83,W=w/q,H=h/q,small=idx===2;
+ let z=rect(0,0,W,H,'#121b29',19,line);
+ z+=action('收起项目','close',rect(20,18,58,55,card,14)+ico('back',49,46,29,fg));
+ z+=ico(key,119,45,36,c)+txt(153,54,name,28,fg,650)+txt(337,53,'/　'+project,23,mut)+tag(W-142,29,115,state,c,20)+rule(0,91,W);
+ let offset=0;
+ if(big){
+ z+=txt(37,151,'适配副屏窗口布局',34,fg,650)+txt(37,193,'工作区　/　subscreen-assistant　/　main',21,mut);
+ z+=rect(36,229,W-72,94,'#202f45',16)+avatar(58,251,0,48)+txt(126,286,'保留右侧 QQ 的宽度，展开项目时合并前两栏。',24,fg,550);
+ offset=239
+ }
+ const y0=offset+121;
+ z+=ico('agent',53,y0+12,27,mint)+txt(80,y0+21,['已生成布局修改，请确认。','正在检查外窗最小尺寸…','等待新的布局任务。','构建检查已完成。'][n],25,fg,600);
+ const top=y0+53;
+ z+=rect(36,top,W-72,small?176:big?310:265,'#0c1420',15,line)+ico('file',69,top+33,25,mut)+txt(96,top+41,'src / renderer / layout.ts',22,mut,550)+txt(W-69,top+42,'+ 2   − 1',21,mint,600,'end')+rule(36,top+63,W-72);
+ const code=[
+ ['−','const right = width * 0.5;','#f4a2ad','#382332'],
+ ['+','const right = Math.max(qqMin, slot.width);',mint,'#132e30'],
+ ['+','const left = width - right - gap;',mint,'#132e30'],
+ [' ','return { left, right };',mut,'none']
+ ];
+ code.slice(0,small?2:4).forEach(([symbol,t,c,bg],i)=>{
+ const yy=top+72+i*(big?55:45);
+ z+=rect(38,yy,W-76,big?54:44,bg)+txt(60,yy+31,40+i,20,dim)+txt(113,yy+31,symbol,24,c)+txt(147,yy+31,t,22,c,500,'start','Consolas,monospace')
+ });
+ const row=big?810:small?379:H<700?458:481;
+ z+=circ(49,row+24,6,c)+txt(69,row+32,['1 个文件待审核','已检查 3 个窗口','暂无新任务','检查通过'][n],22,c,550);
+ if(n===0)z+=rect(W-322,row-4,119,60,card,14,line)+txt(W-262,row+35,'拒绝',23,fg,600,'middle')+rect(W-188,row-4,150,60,mint,14)+txt(W-113,row+35,'允许修改',23,'#102427',650,'middle');
+ if(!small){
+ const bot=H-(big?143:137);
+ z+=rect(35,bot,W-70,big?112:105,card,18,'#384960')+txt(63,bot+47,'继续输入任务…',23,mut)+ico('plus',75,bot+79,24,mut)+txt(111,bot+86,'工作区',18,mut)+rect(W-115,bot+25,56,56,'#34475e',16)+ico('up',W-87,bot+53,28,fg)
+ }
+ return at(x,y,z,q)
+}
+function standard(mode){
+ const expanded=mode.startsWith('agent');
+ return (expanded?editor(1,16,16,920,1048,+mode.slice(-1)):dashboard(mode==='empty'))+(mode==='video'?video(1,952,16,952,1048):qq(1,952,16,952,1048))
+}
+function stripe(mode){
+ let z=monitor(12,12,376,456)+box(400,12,324,456)+heading(418,55,'AI Agent','agent',24)+txt(705,54,'04',20,mut,550,'end');
+ for(let i=0;i<4;i++)z+=agentRow(i,414,76+i*96,296,87,'strip');
+ z+=box(736,12,340,456)+heading(754,55,'智能家居','home',22)+tiles(752,74,308,162,2,true,19)+heading(754,278,'快捷启动','apps',22)+tiles(752,296,308,154,2,false,19);
+ return z+(mode.startsWith('agent')?editor(2,1088,12,820,456,+mode.slice(-1)):mode==='qq'?qq(2,1088,12,820,456):video(2,1088,12,820,456))
+}
+const specs=[
+ [1280,720,compact,'qq',[['qq','QQ 吸附','聊天占满右窗，吸附栏收为顶边短线。'],['work','保留任务栏','工作区 1280 × 672，右窗高 552。'],['agent0','项目展开','右窗切到项目，点返回箭头恢复原视图。'],['video','精简播放','视频等比居中，上下留出章节信息。']]],
+ [1920,1080,standard,'agent0',[['desk','三栏监控','左栏监控项目和性能，中栏共享 7 行。'],['empty','家居空态','家居只占 1 行，快捷启动扩为 6 行。'],['agent0','双窗并排','项目 920 × 1048　/　QQ 952 × 1048'],['video','精简播放','右窗切到视频，保留三栏中控。']]],
+ [1920,480,stripe,'video',[['video','画中画','右槽 820 × 456，控制条叠在画面内。'],['agent0','项目展开','项目占用右槽，监控与快捷操作常驻。'],['qq','独立聊天','仅在独立聊天的实测宽高允许时吸附。']]]
+];
+const sections=[...document.querySelectorAll('section')];
+const previous=['qq','desk','video'];
+function show(idx,mode){
+ const [w,h,draw,initial,options]=specs[idx],sec=sections[idx],sel=mode.startsWith('agent')?'agent0':mode;
+ if(sel!=='agent0')previous[idx]=mode;
+ sec.dataset.mode=mode;
+ const nav=sec.querySelector('nav');
+ if(!nav.children.length)nav.innerHTML=options.map(([id,label])=>'<button type="button" data-switch="'+id+'">'+label+'</button>').join('');
+ for(const b of nav.children)b.setAttribute('aria-pressed',String(b.dataset.switch===sel));
+ const [,label,desc]=options.find(o=>o[0]===sel);
+ sec.querySelector('strong').textContent=desc;
+ sec.querySelector('.screen').innerHTML='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+w+' '+h+'" aria-label="'+w+' × '+h+' '+label+' 布局示意">'+rect(0,0,w,h,'#090e16')+draw(mode,previous[idx])+'</svg>';
+}
+sections.forEach((sec,i)=>{
+ show(i,specs[i][3]);
+ function switchView(e){
+ const node=e.target.closest('[data-switch]');
+ if(!node)return;
+ const mode=node.dataset.switch;
+ show(i,mode==='close'?previous[i]:mode)
+ }
+ sec.addEventListener('click',switchView);
+ sec.addEventListener('keydown',e=>{
+ if(e.target.matches('g[role=button]')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();switchView(e)}
+ })
+});
+document.addEventListener('keydown',e=>{
+ if(e.ctrlKey&&e.altKey&&e.code==='KeyA'){e.preventDefault();sections.forEach((sec,i)=>{if(sec.dataset.mode.startsWith('agent'))show(i,previous[i])})}
+});
+</script>
+</body>
+</html>

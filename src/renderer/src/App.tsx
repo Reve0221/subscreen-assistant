@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, LockOpen, Magnet, Unlock } from 'lucide-react'
 import type {
   AgentSession,
@@ -15,9 +15,11 @@ import type {
   SmartHomeProviderId,
   WindowCandidate
 } from '@shared/contracts'
+import { resolveLayoutProfile } from '@shared/layout'
 import { AgentColumn } from './features/agents/AgentColumn'
 import { AppLauncherDrawer } from './features/apps/AppLauncherDrawer'
-import { CenterColumn, SHARED_MAX_ROWS } from './features/dashboard/CenterColumn'
+import { SharedControlDeck } from './features/dashboard/SharedControlDeck'
+import { TelemetryBlock } from './features/dashboard/TelemetryBlock'
 import { RightSlotColumn } from './features/dock/RightSlotColumn'
 import { HomePickerDrawer } from './features/home/HomePickerDrawer'
 import { SettingsDrawer } from './features/settings/SettingsDrawer'
@@ -26,6 +28,9 @@ const DEFAULT_SHELL: ShellState = {
   displays: [],
   targetDisplayId: 0,
   fitMode: 'fullscreen',
+  layoutTier: 'standard',
+  layoutOverride: 'auto',
+  viewportDip: { width: 1920, height: 1080 },
   alwaysOnTop: true,
   dimmed: false,
   touchLocked: false,
@@ -62,6 +67,7 @@ const DEFAULT_DOCK: DockState = {
   slotRectDip: null,
   agentSlotRectDip: null,
   autoSnapQq: true,
+  overflowAction: 'none',
   lastMessage: null,
   lastError: null,
   sizeWarning: null
@@ -95,6 +101,7 @@ const DEFAULT_PREFS: AppPreferences = {
   },
   dock: {
     autoSnapQq: true,
+    layoutOverride: 'auto',
     qqShortcut: 'Ctrl+Alt+Q',
     pipShortcut: 'Ctrl+Alt+V',
     agentShortcut: 'Ctrl+Alt+A'
@@ -112,10 +119,22 @@ export default function App(): React.ReactElement {
   const [leftDrawer, setLeftDrawer] = useState<'none' | 'home' | 'apps' | 'settings'>('none')
   const [busyEntities, setBusyEntities] = useState<Set<string>>(() => new Set())
   const [toast, setToast] = useState<string | null>(null)
+  const [viewport, setViewport] = useState(() => ({
+    width: window.innerWidth || 1920,
+    height: window.innerHeight || 1080
+  }))
   const agentStageRef = useRef<HTMLDivElement | null>(null)
 
   const showToast = useCallback((message: string) => {
     setToast(message)
+  }, [])
+
+  useEffect(() => {
+    const onResize = (): void => {
+      setViewport({ width: window.innerWidth, height: window.innerHeight })
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
   }, [])
 
   useEffect(() => {
@@ -153,10 +172,21 @@ export default function App(): React.ReactElement {
     }
   }, [showToast])
 
-  // Continuously measure Left+Center combined Agent slot rect (below the slim 46px return bar)
+  // Single source of truth 4-tier layout profile
+  const profile = useMemo(
+    () =>
+      resolveLayoutProfile(
+        viewport.width,
+        viewport.height,
+        preferences.dock.layoutOverride ?? shell.layoutOverride ?? 'auto'
+      ),
+    [viewport.width, viewport.height, preferences.dock.layoutOverride, shell.layoutOverride]
+  )
+
+  // Measure Left+Center combined Agent slot rect in Standard tier
   useEffect(() => {
     const el = agentStageRef.current
-    if (!el) return
+    if (!el || profile.agentExpandMode !== 'split-left-center') return
 
     const report = (): void => {
       const r = el.getBoundingClientRect()
@@ -179,7 +209,7 @@ export default function App(): React.ReactElement {
       observer.disconnect()
       window.removeEventListener('resize', report)
     }
-  }, [])
+  }, [profile.agentExpandMode, profile.tier])
 
   const handleSlotRectChange = useCallback((rect: DipRect) => {
     void window.assistant?.dock.updateSlotRect(rect)
@@ -197,7 +227,7 @@ export default function App(): React.ReactElement {
       setDock(res.state)
       if (!res.ok && res.error) showToast(res.error)
       else if (res.warning) showToast(res.warning)
-      else showToast(kind === 'qq' ? 'QQ 已吸附对齐右侧槽位' : '画中画已吸附对齐')
+      else showToast(kind === 'qq' ? 'QQ 已吸附对齐' : '画中画已吸附对齐')
     },
     [showToast]
   )
@@ -267,11 +297,8 @@ export default function App(): React.ReactElement {
       try {
         const action = entity.isOn ? 'turn_off' : 'turn_on'
         const res = await window.assistant.home.execute({ entityRef: entity.id, action })
-        if (!res.ok) {
-          showToast(`控制失败：${res.error ?? entity.name}`)
-        } else {
-          showToast(`${entity.name} → ${action === 'turn_on' ? '已开启' : '已关闭'}`)
-        }
+        if (!res.ok) showToast(`控制失败：${res.error ?? entity.name}`)
+        else showToast(`${entity.name} → ${action === 'turn_on' ? '已开启' : '已关闭'}`)
       } finally {
         setBusyEntities((prev) => {
           const next = new Set(prev)
@@ -361,151 +388,238 @@ export default function App(): React.ReactElement {
 
   const haRows = Math.max(1, Math.ceil(homeState.tiles.length / 2))
   const appRows = Math.max(1, Math.ceil(quickApps.length / 2))
+  const sharedMaxRows = Math.max(4, profile.sharedMaxRows)
   const sharedUsedRows = haRows + appRows
-  const maxHaTiles = Math.max(2, Math.min(12, (SHARED_MAX_ROWS - Math.min(SHARED_MAX_ROWS - 1, appRows)) * 2))
-  const maxQuickApps = Math.max(2, Math.min(12, (SHARED_MAX_ROWS - Math.min(SHARED_MAX_ROWS - 1, haRows)) * 2))
+  const maxHaTiles = Math.max(
+    2,
+    Math.min(12, (sharedMaxRows - Math.min(sharedMaxRows - 1, appRows)) * 2)
+  )
+  const maxQuickApps = Math.max(
+    2,
+    Math.min(12, (sharedMaxRows - Math.min(sharedMaxRows - 1, haRows)) * 2)
+  )
 
-  const otherAgentSessions = agents.filter(
-    (a) => a.hwnd && a.hwnd !== dock.agentWindow?.hwnd
+  const otherAgentSessions = agents.filter((a) => a.hwnd && a.hwnd !== dock.agentWindow?.hwnd)
+
+  const drawerNode =
+    leftDrawer === 'home' ? (
+      <HomePickerDrawer
+        homeState={homeState}
+        maxTiles={maxHaTiles}
+        sharedUsedRows={sharedUsedRows}
+        sharedMaxRows={sharedMaxRows}
+        onClose={() => setLeftDrawer('none')}
+        onSaveTiles={(tiles) => void handleSaveTiles(tiles)}
+        onRefresh={() => void window.assistant?.home.refresh().then(setHomeState)}
+        onConfigureHa={(url, tok) => void handleConfigureHa(url, tok)}
+        onSwitchProvider={(p) => void handleSwitchProvider(p)}
+      />
+    ) : leftDrawer === 'apps' ? (
+      <AppLauncherDrawer
+        items={quickApps}
+        maxApps={maxQuickApps}
+        sharedUsedRows={sharedUsedRows}
+        sharedMaxRows={sharedMaxRows}
+        onClose={() => setLeftDrawer('none')}
+        onSave={(items) => void handleSaveApps(items)}
+        onBrowseFile={() => window.assistant?.apps.browseFile() ?? Promise.resolve(null)}
+        onDiscoverShortcuts={() =>
+          window.assistant?.apps.discoverShortcuts() ?? Promise.resolve([])
+        }
+      />
+    ) : leftDrawer === 'settings' ? (
+      <SettingsDrawer
+        shell={shell}
+        homeState={homeState}
+        preferences={preferences}
+        onClose={() => setLeftDrawer('none')}
+        onSavePreferences={handleSavePreferences}
+        onConfigureHa={handleConfigureHa}
+        onClearHaToken={handleClearHaToken}
+        onSwitchProvider={handleSwitchProvider}
+        onSetDisplay={(id) => void window.assistant?.shell.setDisplay(id)}
+        onSetFitMode={(mode) => void window.assistant?.shell.setFitMode(mode)}
+        onRestoreAll={() => void handleRestore()}
+      />
+    ) : null
+
+  const telemetryProps = {
+    shell,
+    metrics,
+    dock,
+    onSwitchMode: (m: 'qq' | 'video') => void handleSwitchMode(m),
+    onDockPrimaryAction: handleDockPrimaryAction,
+    onDockRestore: () => void handleRestore(),
+    onMediaCommand: (cmd: MediaCommand) => void handleMedia(cmd),
+    onToggleDim: () => void window.assistant?.shell.setDimmed(!shell.dimmed),
+    onToggleAlwaysOnTop: () => void window.assistant?.shell.setAlwaysOnTop(!shell.alwaysOnTop),
+    onToggleTouchLock: () => void window.assistant?.shell.setTouchLocked(!shell.touchLocked),
+    onCycleFitMode: () =>
+      void window.assistant?.shell.setFitMode(
+        shell.fitMode === 'fullscreen' ? 'workArea' : 'fullscreen'
+      ),
+    onOpenSettings: () => setLeftDrawer((d) => (d === 'settings' ? 'none' : 'settings'))
+  }
+
+  const sharedDeckProps = {
+    maxRows: profile.sharedMaxRows,
+    isShortHeight: profile.isShortHeight,
+    homeState,
+    quickApps,
+    busyEntityIds: busyEntities,
+    onToggleEntity: (entity: HomeEntity) => void handleToggleEntity(entity),
+    onOpenHomeDrawer: () => setLeftDrawer((d) => (d === 'home' ? 'none' : 'home')),
+    onLaunchApp: (id: string) => void handleLaunchApp(id),
+    onOpenAppsDrawer: () => setLeftDrawer((d) => (d === 'apps' ? 'none' : 'apps'))
+  }
+
+  const agentProps = {
+    expandMode: profile.agentExpandMode,
+    sessions: agents,
+    activeAgentHwnd: dock.agentWindow?.hwnd ?? null,
+    shortcutLabel: shell.shortcuts.agentToggle,
+    onDockAgent: (hwnd: string) => void handleAttachAgent(hwnd),
+    onFocus: (id: string) => void handleFocusAgent(id),
+    onOpenLink: (url: string) => void window.assistant?.agents.openLink(url)
+  }
+
+  const rightSlotNode = (extraClass = '') => (
+    <RightSlotColumn
+      className={extraClass}
+      dock={dock}
+      expandMode={profile.agentExpandMode}
+      shortcuts={shell.shortcuts}
+      onSlotRectChange={handleSlotRectChange}
+      onDiscover={handleDiscover}
+      onAttach={(kind, hwnd) => void handleAttach(kind, hwnd)}
+      onRelease={() => void handleRelease()}
+      onRestore={() => void handleRestore()}
+      onCollapseAgent={() => void handleCollapseAgent()}
+      onReleaseAgent={() => void handleReleaseAgent()}
+      onToggleAutoSnapQq={(enabled) => void handleToggleAutoSnapQq(enabled)}
+    />
   )
 
   return (
-    <main className={`app-shell ${shell.dimmed ? 'dimmed' : ''}`}>
-      <AgentColumn
-        sessions={agents}
-        activeAgentHwnd={dock.agentWindow?.hwnd ?? null}
-        onDockAgent={(hwnd) => void handleAttachAgent(hwnd)}
-        onFocus={(id) => void handleFocusAgent(id)}
-        onOpenLink={(url) => void window.assistant?.agents.openLink(url)}
-      >
-        {leftDrawer === 'home' && (
-          <HomePickerDrawer
-            homeState={homeState}
-            maxTiles={maxHaTiles}
-            sharedUsedRows={sharedUsedRows}
-            sharedMaxRows={SHARED_MAX_ROWS}
-            onClose={() => setLeftDrawer('none')}
-            onSaveTiles={(tiles) => void handleSaveTiles(tiles)}
-            onRefresh={() => void window.assistant?.home.refresh().then(setHomeState)}
-            onConfigureHa={(url, tok) => void handleConfigureHa(url, tok)}
-            onSwitchProvider={(p) => void handleSwitchProvider(p)}
-          />
-        )}
-        {leftDrawer === 'apps' && (
-          <AppLauncherDrawer
-            items={quickApps}
-            maxApps={maxQuickApps}
-            sharedUsedRows={sharedUsedRows}
-            sharedMaxRows={SHARED_MAX_ROWS}
-            onClose={() => setLeftDrawer('none')}
-            onSave={(items) => void handleSaveApps(items)}
-            onBrowseFile={() => window.assistant?.apps.browseFile() ?? Promise.resolve(null)}
-            onDiscoverShortcuts={() =>
-              window.assistant?.apps.discoverShortcuts() ?? Promise.resolve([])
-            }
-          />
-        )}
-        {leftDrawer === 'settings' && (
-          <SettingsDrawer
-            shell={shell}
-            homeState={homeState}
-            preferences={preferences}
-            onClose={() => setLeftDrawer('none')}
-            onSavePreferences={handleSavePreferences}
-            onConfigureHa={handleConfigureHa}
-            onClearHaToken={handleClearHaToken}
-            onSwitchProvider={handleSwitchProvider}
-            onSetDisplay={(id) => void window.assistant?.shell.setDisplay(id)}
-            onSetFitMode={(mode) => void window.assistant?.shell.setFitMode(mode)}
-            onRestoreAll={() => void handleRestore()}
-          />
-        )}
-      </AgentColumn>
+    <main className={`app-shell tier-${profile.tier} ${shell.dimmed ? 'dimmed' : ''}`}>
+      {/* ==================== TIER 1: STANDARD WIDESCREEN (Astra-Consensus 3-Col + Dual Split) ==================== */}
+      {profile.tier === 'standard' && (
+        <>
+          <section className="panel std-left">
+            <AgentColumn {...agentProps} variant="list" />
+            <div className="divider-line" />
+            <TelemetryBlock {...telemetryProps} variant="panel" />
+            {drawerNode}
+          </section>
 
-      <CenterColumn
-        shell={shell}
-        metrics={metrics}
-        dock={dock}
-        homeState={homeState}
-        quickApps={quickApps}
-        busyEntityIds={busyEntities}
-        onSwitchMode={(m) => void handleSwitchMode(m)}
-        onDockPrimaryAction={handleDockPrimaryAction}
-        onDockRestore={() => void handleRestore()}
-        onToggleEntity={(entity) => void handleToggleEntity(entity)}
-        onOpenHomeDrawer={() => setLeftDrawer((d) => (d === 'home' ? 'none' : 'home'))}
-        onLaunchApp={(id) => void handleLaunchApp(id)}
-        onOpenAppsDrawer={() => setLeftDrawer((d) => (d === 'apps' ? 'none' : 'apps'))}
-        onOpenSettings={() => setLeftDrawer((d) => (d === 'settings' ? 'none' : 'settings'))}
-        onMediaCommand={(cmd) => void handleMedia(cmd)}
-        onToggleDim={() => void window.assistant?.shell.setDimmed(!shell.dimmed)}
-        onToggleAlwaysOnTop={() => void window.assistant?.shell.setAlwaysOnTop(!shell.alwaysOnTop)}
-        onToggleTouchLock={() => void window.assistant?.shell.setTouchLocked(!shell.touchLocked)}
-        onCycleFitMode={() =>
-          void window.assistant?.shell.setFitMode(
-            shell.fitMode === 'fullscreen' ? 'workArea' : 'fullscreen'
-          )
-        }
-      />
+          <section className="panel std-center">
+            <SharedControlDeck {...sharedDeckProps} variant="stacked" />
+          </section>
 
-      {/* Left + Center Combined Agent Dock Overlay (covers cols 1-2, side-by-side with QQ in col 3!) */}
-      <section className={`agent-split-overlay ${dock.agentWindow ? 'active' : ''}`}>
-        <div className="agent-split-bar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-            <button
-              className="touch-btn compact primary"
-              onClick={() => void handleCollapseAgent()}
-            >
-              <ArrowLeft size={15} />
-              返回监控与家居 ({shell.shortcuts.agentToggle})
-            </button>
-            <span className="agent-split-title" title={dock.agentWindow?.title}>
-              {dock.agentWindow?.title ?? 'AI Agent 展开区'}
-            </span>
+          {/* Left + Center Combined Agent Dock Overlay (Side-by-side with QQ) */}
+          <section className={`agent-split-overlay ${dock.agentWindow ? 'active' : ''}`}>
+            <div className="agent-split-bar">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                <button
+                  className="touch-btn compact primary"
+                  onClick={() => void handleCollapseAgent()}
+                >
+                  <ArrowLeft size={15} />
+                  返回监控与家居 ({shell.shortcuts.agentToggle})
+                </button>
+                <span className="agent-split-title" title={dock.agentWindow?.title}>
+                  {dock.agentWindow?.title ?? 'AI Agent 展开区'}
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                {otherAgentSessions.slice(0, 2).map((s) => (
+                  <button
+                    key={s.id}
+                    className="touch-btn compact"
+                    onClick={() => s.hwnd && void handleAttachAgent(s.hwnd)}
+                  >
+                    {s.project || s.title}
+                  </button>
+                ))}
+                <button
+                  className="touch-btn compact amber"
+                  onClick={() => void handleReleaseAgent()}
+                >
+                  <Unlock size={14} /> 解锁
+                </button>
+                <button className="touch-btn compact" onClick={handleDockPrimaryAction}>
+                  <Magnet size={14} />
+                  {dock.attachedKind === 'qq' ? '解锁 QQ' : '吸附 QQ'}
+                </button>
+              </div>
+            </div>
+            <div className="agent-split-stage" ref={agentStageRef} />
+          </section>
+
+          {rightSlotNode('std-right')}
+        </>
+      )}
+
+      {/* ==================== TIER 2: COMPACT (58 DIP Slim TopBar + Left Deck / Right Protected QQ) ==================== */}
+      {profile.tier === 'compact' && (
+        <>
+          <div className="cmp-top">
+            <TelemetryBlock {...telemetryProps} variant="topbar" />
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-            {otherAgentSessions.slice(0, 2).map((s) => (
-              <button
-                key={s.id}
-                className="touch-btn compact"
-                onClick={() => s.hwnd && void handleAttachAgent(s.hwnd)}
-              >
-                {s.project || s.title}
-              </button>
-            ))}
-            <button
-              className="touch-btn compact amber"
-              onClick={() => void handleReleaseAgent()}
-              title="停止跟随，允许自由拖动 Agent 窗口"
-            >
-              <Unlock size={14} />
-              解锁
-            </button>
-            <button
-              className="touch-btn compact"
-              onClick={handleDockPrimaryAction}
-              title="切换右侧 QQ 吸附/解锁"
-            >
-              <Magnet size={14} />
-              {dock.attachedKind === 'qq' ? '解锁 QQ' : '吸附 QQ'}
-            </button>
+          <section className="panel cmp-left">
+            <div className="cmp-agents-wrap">
+              <AgentColumn {...agentProps} variant="compact-grid" />
+            </div>
+            <div className="divider-line" />
+            <div className="cmp-shared-wrap">
+              <SharedControlDeck {...sharedDeckProps} variant="side-by-side" />
+            </div>
+            {drawerNode}
+          </section>
+
+          {rightSlotNode('cmp-right')}
+        </>
+      )}
+
+      {/* ==================== TIER 3: ULTRABAR (3-Col Horizontal Bar: Agents | Strip+4x2 | Full-Height Slot) ==================== */}
+      {profile.tier === 'ultrabar' && (
+        <>
+          <section className="panel bar-left">
+            <AgentColumn {...agentProps} variant="ultrabar" />
+            {drawerNode}
+          </section>
+
+          <section className="panel bar-center">
+            <TelemetryBlock {...telemetryProps} variant="bar-strip" />
+            <SharedControlDeck {...sharedDeckProps} variant="ultrabar" />
+          </section>
+
+          {rightSlotNode('bar-right')}
+        </>
+      )}
+
+      {/* ==================== TIER 4: PORTRAIT / SQUARE (TopBar + Upper Full-Width Slot + Lower Dual Deck) ==================== */}
+      {profile.tier === 'portrait' && (
+        <>
+          <div className="prt-top">
+            <TelemetryBlock {...telemetryProps} variant="topbar" />
           </div>
-        </div>
 
-        <div className="agent-split-stage" ref={agentStageRef} />
-      </section>
+          {rightSlotNode('prt-primary')}
 
-      <RightSlotColumn
-        dock={dock}
-        shortcuts={shell.shortcuts}
-        onSlotRectChange={handleSlotRectChange}
-        onDiscover={handleDiscover}
-        onAttach={(kind, hwnd) => void handleAttach(kind, hwnd)}
-        onRelease={() => void handleRelease()}
-        onRestore={() => void handleRestore()}
-        onToggleAutoSnapQq={(enabled) => void handleToggleAutoSnapQq(enabled)}
-      />
+          <section className="panel prt-agents">
+            <AgentColumn {...agentProps} variant="portrait" />
+          </section>
+
+          <section className="panel prt-shared">
+            <SharedControlDeck {...sharedDeckProps} variant="stacked" />
+          </section>
+
+          {drawerNode && <div className="prt-drawer-host">{drawerNode}</div>}
+        </>
+      )}
 
       {shell.touchLocked && (
         <div className="touch-lock-overlay">

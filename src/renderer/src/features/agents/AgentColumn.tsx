@@ -1,14 +1,19 @@
 import React, { useMemo, useState } from 'react'
 import { Bell, BellOff, ExternalLink, Focus, PanelLeftOpen, ShieldAlert } from 'lucide-react'
 import type { AgentSession, AgentStatus } from '@shared/contracts'
+import type { AgentExpandMode } from '@shared/layout'
+
+export type AgentColumnVariant = 'list' | 'compact-grid' | 'ultrabar' | 'portrait'
 
 interface AgentColumnProps {
+  variant: AgentColumnVariant
+  expandMode: AgentExpandMode
   sessions: AgentSession[]
   activeAgentHwnd: string | null
+  shortcutLabel: string
   onDockAgent: (hwnd: string) => void
   onFocus: (id: string) => void
   onOpenLink: (url: string) => void
-  children?: React.ReactNode
 }
 
 const STATUS_PRIORITY: Record<AgentStatus, number> = {
@@ -42,12 +47,14 @@ const PROVIDER_TAG: Record<AgentSession['provider'], string> = {
 }
 
 export const AgentColumn: React.FC<AgentColumnProps> = ({
+  variant,
+  expandMode,
   sessions,
   activeAgentHwnd,
+  shortcutLabel,
   onDockAgent,
   onFocus,
-  onOpenLink,
-  children
+  onOpenLink
 }) => {
   const [muted, setMuted] = useState(false)
 
@@ -71,28 +78,45 @@ export const AgentColumn: React.FC<AgentColumnProps> = ({
     [sorted]
   )
 
+  const isCompactGrid = variant === 'compact-grid'
+  const isDense = variant === 'ultrabar' || variant === 'portrait' || isCompactGrid
+  const expandHint =
+    expandMode === 'split-left-center' ? '点击覆盖左+中栏与 QQ 并排' : '点击切到主槽位展开'
+
   return (
-    <section className="panel" style={{ gridColumn: 1, gridRow: 1 }}>
+    <div className={`agent-module variant-${variant}`}>
       <div className="panel-header">
         <div className="panel-title">
           <span className={`status-dot ${pendingCount > 0 ? 'amber' : 'cyan'}`} />
           AI AGENTS
         </div>
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
           {pendingCount > 0 ? (
             <span className="pill amber">{pendingCount} 待处理</span>
           ) : (
-            <span className="pill cyan">{sessions.length} 个窗口</span>
+            <span className="pill cyan">{sessions.length} 窗口</span>
+          )}
+          {!isDense && (
+            <button
+              className="pill"
+              style={{ cursor: 'pointer', padding: '3px 7px' }}
+              onClick={() => setMuted((m) => !m)}
+              title={muted ? '已静音提醒' : '开启提醒'}
+            >
+              {muted ? <BellOff size={12} /> : <Bell size={12} />}
+            </button>
           )}
         </div>
       </div>
 
-      <div className="agent-list">
+      <div className={`agent-list ${isCompactGrid ? 'grid-2x2' : ''}`}>
         {sorted.length === 0 ? (
-          <div className="agent-card">
-            <div className="agent-title">未检测到运行中的 AI Agent 窗口</div>
-            <div className="agent-summary">
-              打开 T3 Code、Codex、Antigravity、DSH、Claude Code 或 Cursor 后将自动出现在此，点击即可在副屏左侧并排展开。
+          <div className="agent-card" style={isCompactGrid ? { gridColumn: '1 / -1' } : undefined}>
+            <div className="agent-title" style={{ fontSize: 13.5 }}>
+              未检测到活跃 AI Agent 窗口
+            </div>
+            <div className="agent-summary" style={{ fontSize: 12 }}>
+              打开 T3 Code、Codex、Antigravity、DSH、Claude Code 或 Cursor 后自动出现。
             </div>
           </div>
         ) : (
@@ -105,7 +129,7 @@ export const AgentColumn: React.FC<AgentColumnProps> = ({
             return (
               <div
                 key={session.id}
-                className={`agent-card ${session.status} clickable`}
+                className={`agent-card ${session.status} clickable ${isDense ? 'dense' : ''}`}
                 onClick={() => {
                   if (session.hwnd) onDockAgent(session.hwnd)
                   else if (session.deepLink) onOpenLink(session.deepLink)
@@ -113,86 +137,85 @@ export const AgentColumn: React.FC<AgentColumnProps> = ({
               >
                 <div className="agent-card-top">
                   <div className="agent-title" title={session.title}>
-                    {session.project ? `${session.project}` : session.title}
+                    {session.project ? session.project : session.title}
                   </div>
                   <span className={`pill ${isDocked ? 'emerald' : meta.pillClass}`}>
-                    {isDocked ? '已并排展开' : meta.label}
+                    {isDocked ? '已展开' : meta.label}
                   </span>
                 </div>
 
-                <div className="agent-summary">
-                  {session.project && session.title !== session.project
-                    ? session.title
-                    : session.summary}
-                </div>
+                {!isCompactGrid && (
+                  <div className="agent-summary">
+                    {session.project && session.title !== session.project
+                      ? session.title
+                      : session.summary}
+                  </div>
+                )}
 
                 <div className="agent-meta-row">
                   <span>{PROVIDER_TAG[session.provider]}</span>
-                  <span>{session.hwnd ? '点击卡片在左侧+中栏并排展开' : '事件提醒'}</span>
+                  <span>{session.hwnd ? (isDense ? '点击展开' : expandHint) : '事件提醒'}</span>
                 </div>
 
-                <div className="agent-actions" onClick={(e) => e.stopPropagation()}>
-                  {session.hwnd ? (
-                    <button
-                      className={`touch-btn ${needsAction ? 'amber' : 'primary'}`}
-                      onClick={() => onDockAgent(session.hwnd!)}
-                    >
-                      <PanelLeftOpen size={16} />
-                      副屏展开
-                    </button>
-                  ) : needsAction && session.deepLink ? (
-                    <button
-                      className="touch-btn amber"
-                      onClick={() => onOpenLink(session.deepLink!)}
-                    >
-                      <ShieldAlert size={16} />
-                      查看并审批
-                    </button>
-                  ) : null}
+                {!isCompactGrid && !isDense && (
+                  <div className="agent-actions" onClick={(e) => e.stopPropagation()}>
+                    {session.hwnd ? (
+                      <button
+                        className={`touch-btn compact ${needsAction ? 'amber' : 'primary'}`}
+                        style={{ flex: 1 }}
+                        onClick={() => onDockAgent(session.hwnd!)}
+                      >
+                        <PanelLeftOpen size={15} />
+                        副屏展开
+                      </button>
+                    ) : needsAction && session.deepLink ? (
+                      <button
+                        className="touch-btn compact amber"
+                        style={{ flex: 1 }}
+                        onClick={() => onOpenLink(session.deepLink!)}
+                      >
+                        <ShieldAlert size={15} />
+                        查看并审批
+                      </button>
+                    ) : null}
 
-                  <button
-                    className="touch-btn"
-                    disabled={!session.capabilities.focus && !session.deepLink}
-                    onClick={() =>
-                      session.capabilities.focus
-                        ? onFocus(session.id)
-                        : session.deepLink && onOpenLink(session.deepLink)
-                    }
-                  >
-                    {session.deepLink && !session.capabilities.focus ? (
-                      <ExternalLink size={16} />
-                    ) : (
-                      <Focus size={16} />
-                    )}
-                    原屏聚焦
-                  </button>
-                </div>
+                    <button
+                      className="touch-btn compact"
+                      style={{ flex: 1 }}
+                      disabled={!session.capabilities.focus && !session.deepLink}
+                      onClick={() =>
+                        session.capabilities.focus
+                          ? onFocus(session.id)
+                          : session.deepLink && onOpenLink(session.deepLink)
+                      }
+                    >
+                      {session.deepLink && !session.capabilities.focus ? (
+                        <ExternalLink size={15} />
+                      ) : (
+                        <Focus size={15} />
+                      )}
+                      原屏聚焦
+                    </button>
+                  </div>
+                )}
               </div>
             )
           })
         )}
       </div>
 
-      <div className="left-footer">
-        <button
-          className="touch-btn primary"
-          disabled={!primaryCandidate?.hwnd}
-          onClick={() => primaryCandidate?.hwnd && onDockAgent(primaryCandidate.hwnd)}
-        >
-          <PanelLeftOpen size={17} />
-          展开最近 Agent (Ctrl+Alt+A)
-        </button>
-        <button
-          className="touch-btn"
-          style={{ width: 52, padding: 0 }}
-          onClick={() => setMuted((m) => !m)}
-          title={muted ? '已静音提醒' : '开启声音提醒'}
-        >
-          {muted ? <BellOff size={18} /> : <Bell size={18} />}
-        </button>
-      </div>
-
-      {children}
-    </section>
+      {!isCompactGrid && (
+        <div className="left-footer" style={{ gridTemplateColumns: '1fr' }}>
+          <button
+            className="touch-btn compact primary"
+            disabled={!primaryCandidate?.hwnd}
+            onClick={() => primaryCandidate?.hwnd && onDockAgent(primaryCandidate.hwnd)}
+          >
+            <PanelLeftOpen size={15} />
+            展开最近 Agent ({shortcutLabel})
+          </button>
+        </div>
+      )}
+    </div>
   )
 }

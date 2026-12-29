@@ -4,6 +4,7 @@ import {
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { IPC, type AssistantApi, type ShellState } from '../shared/contracts'
+import { resolveLayoutProfile } from '../shared/layout'
 import { AgentService } from './agents/agent-service'
 import { LauncherService } from './apps/launcher-service'
 import { DisplayService } from './display/display-service'
@@ -103,6 +104,14 @@ function start(): void {
   const settingsStore = new SettingsService()
   const initialPrefs = settingsStore.get()
   const dock = new DockManager(win, state => send(IPC.DOCK_STATE_CHANGED, state))
+  function syncLayout() {
+    const { width, height } = display.bounds
+    const { layoutOverride } = settingsStore.get().dock
+    const profile = resolveLayoutProfile(width, height, layoutOverride)
+    dock.setLayoutProfile(profile)
+    return { layoutTier: profile.tier, layoutOverride, viewportDip: { width, height } }
+  }
+  let layout = syncLayout()
   const metrics = new MetricsService(snapshot => send(IPC.METRICS_UPDATE, snapshot))
   const agents = new AgentService(sessions => send(IPC.AGENTS_UPDATE, sessions))
   const home = new HomeService(snapshot => send(IPC.HOME_STATE_CHANGED, snapshot))
@@ -111,7 +120,7 @@ function start(): void {
   let shortcuts = dock.registerShortcuts(initialPrefs.dock)
   const settings = { dimmed: false, touchLocked: false, uiScale: 1 }
   const getShell = (): ShellState => ({
-    ...settings, shortcuts, displays: display.list(), targetDisplayId: display.target.id,
+    ...settings, ...layout, shortcuts, displays: display.list(), targetDisplayId: display.target.id,
     fitMode: display.fitMode, alwaysOnTop: win.isAlwaysOnTop()
   })
   const changed = () => {
@@ -141,7 +150,7 @@ function start(): void {
   }
   function fit(): ShellState {
     win.setBounds(display.bounds)
-    void dock.realign()
+    layout = syncLayout()
     updateTray()
     return changed()
   }
@@ -219,6 +228,7 @@ function start(): void {
       get: () => settingsStore.get(),
       save: prefs => {
         const saved = settingsStore.save(prefs)
+        if (saved.dock.layoutOverride !== layout.layoutOverride) layout = syncLayout()
         agents.reconfigureWebhook(saved.agent.webhookEnabled, saved.agent.webhookPort)
         dock.setAutoSnapQq(saved.dock.autoSnapQq)
         shortcuts = dock.registerShortcuts(saved.dock)

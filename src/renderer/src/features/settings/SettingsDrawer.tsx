@@ -4,6 +4,7 @@ import type {
   AppPreferences,
   DisplayFitMode,
   HomeStateSnapshot,
+  LayoutOverride,
   ShellState,
   SmartHomeProviderId
 } from '@shared/contracts'
@@ -282,6 +283,36 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
             >
               保留任务栏工作区
             </button>
+          </div>
+
+          <label className="settings-label">
+            多分辨率布局档位（当前生效：{shell.layoutTier.toUpperCase()} · {shell.viewportDip.width}×
+            {shell.viewportDip.height} DIP）
+          </label>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 4 }}>
+            {(
+              [
+                ['auto', '自动'],
+                ['standard', '宽屏'],
+                ['compact', '紧凑'],
+                ['ultrabar', '条屏'],
+                ['portrait', '竖屏']
+              ] as [LayoutOverride, string][]
+            ).map(([val, text]) => (
+              <button
+                key={val}
+                className={`touch-btn compact ${draft.dock.layoutOverride === val ? 'primary' : ''}`}
+                style={{ minHeight: 34, padding: '0 4px', fontSize: 12 }}
+                onClick={() =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    dock: { ...prev.dock, layoutOverride: val }
+                  }))
+                }
+              >
+                {text}
+              </button>
+            ))}
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>

@@ -8,6 +8,7 @@ import type {
   ShellState,
   WindowCandidate
 } from '../../shared/contracts'
+import type { LayoutProfile } from '../../shared/layout'
 import { dipSlotToPhysicalRect } from '../display/display-service'
 import { readJson, writeJson } from '../storage'
 import * as win32 from './win32'
@@ -19,6 +20,12 @@ interface WindowSnapshot {
   placement: win32.WindowPlacement
   originalRectPx: PhysicalRect
   wasTopMost: boolean
+}
+
+type Slot = 'right' | 'agent'
+interface Overflow {
+  action: 'warn' | 'detached'
+  message: string
 }
 
 const file = 'dock-snapshot.json'
@@ -90,6 +97,9 @@ export class DockManager {
   private lastAgentFrame: PhysicalRect | null = null
   private lastAgentHwnd: string | null = null
   private userReleasedQq = false
+  private profile?: LayoutProfile
+  private displacedRight: { kind: 'qq' | 'pip'; hwnd: string } | null = null
+  private overflow: Partial<Record<Slot, Overflow>> = {}
   private state: DockState = {
     mode: 'qq',
     attachedKind: null,
@@ -99,6 +109,7 @@ export class DockManager {
     slotRectDip: null,
     agentSlotRectDip: null,
     autoSnapQq: true,
+    overflowAction: 'none',
     lastMessage: null,
     lastError: null,
     sizeWarning: null
@@ -126,6 +137,33 @@ export class DockManager {
     return this.state
   }
 
+  private get replacePrimary(): boolean {
+    return this.profile?.agentExpandMode === 'replace-primary-slot'
+  }
+
+  private get agentSlot(): DipRect | null {
+    return this.replacePrimary ? this.state.slotRectDip : this.state.agentSlotRectDip
+  }
+
+  private get agentOccupiesPrimary(): boolean {
+    return !!this.state.agentWindow && (this.replacePrimary || !this.agentSlot)
+  }
+
+  setLayoutProfile(profile: LayoutProfile): void {
+    const wasReplacing = this.replacePrimary
+    this.profile = profile
+    if (this.state.agentWindow && wasReplacing !== this.replacePrimary) {
+      // Invalidate the old move even if the renderer hasn't measured the new slot yet.
+      ++this.agentRevision
+      this.lastAgentFrame = null
+      if (this.replacePrimary) this.displaceRight()
+      else if (this.agentSlot) this.resumeDisplacedRight()
+      this.update({})
+    }
+    // Display origin or DPI may have changed even with identical DIP dimensions.
+    void this.realign()
+  }
+
   private getWorkbenchHwnd(): string | null {
     if (this.win.isDestroyed()) return null
     const buf = this.win.getNativeWindowHandle()
@@ -135,11 +173,16 @@ export class DockManager {
   }
 
   private update(patch: Partial<DockState>): DockState {
+    // Both moves can finish independently. A successful move must not hide the other slot's error.
+    const { right, agent } = this.overflow
+    const issue = agent?.action === 'detached' ? agent : right ?? agent
     this.state = {
       ...this.state,
       lastMessage: null,
-      lastError: null,
+      lastError: issue?.action === 'detached' ? issue.message : null,
       ...patch,
+      overflowAction: issue?.action ?? 'none',
+      sizeWarning: issue?.message ?? null,
       hasSnapshot: !!this.snapshots.size
     }
     this.publish(this.state)
@@ -261,12 +304,39 @@ export class DockManager {
     return false
   }
 
+  private displaceRight(): void {
+    const { attachedKind: kind, attachedWindow: w } = this.state
+    if (!kind || !w) return
+    this.displacedRight = { kind, hwnd: w.hwnd }
+    this.detachRight(true)
+  }
+
+  private resumeDisplacedRight(): boolean {
+    const displaced = this.displacedRight
+    if (!displaced || this.state.attachedWindow) return false
+    this.displacedRight = null
+    const { kind, hwnd } = displaced
+    const snapshot = this.snapshots.get(hwnd)
+    if (!snapshot || win32.windowPid(hwnd) !== snapshot.pid) {
+      this.snapshots.delete(hwnd)
+      this.persist()
+      return false
+    }
+    // A minimized PiP may no longer match discovery's size or topmost filters.
+    const w = win32.enumTopLevelWindows().find(c => c.hwnd === hwnd && c.pid === snapshot.pid)
+    if (!w || w.executable !== snapshot.executable) return false
+    this.state = { ...this.state, attachedKind: kind, attachedWindow: { ...w, kind } }
+    this.ensureFollowTimer()
+    return true
+  }
+
   private detachRight(minimize: boolean): string {
     ++this.rightRevision
+    delete this.overflow.right
     this.lastRightFrame = null
     const w = this.state.attachedWindow
     const title = this.state.attachedKind ? label[this.state.attachedKind] : '窗口'
-    this.state = { ...this.state, attachedWindow: null, attachedKind: null, sizeWarning: null }
+    this.state = { ...this.state, attachedWindow: null, attachedKind: null }
     if (w && win32.windowPid(w.hwnd) === w.pid) {
       const original = this.snapshots.get(w.hwnd)
       if (original) win32.raiseWindow(w.hwnd, original.wasTopMost)
@@ -282,6 +352,7 @@ export class DockManager {
 
   private detachAgent(action: 'release' | 'collapse'): string {
     ++this.agentRevision
+    delete this.overflow.agent
     this.lastAgentFrame = null
     const w = this.state.agentWindow
     this.state = { ...this.state, agentWindow: null }
@@ -298,17 +369,23 @@ export class DockManager {
     return 'AI Agent 窗口已解锁'
   }
 
+  private finishAgent(action: 'release' | 'collapse'): string {
+    const message = this.detachAgent(action)
+    if (this.resumeDisplacedRight()) void this.realignRight()
+    return message
+  }
+
   release(): DockState {
     if (this.state.attachedKind === 'qq') this.userReleasedQq = true
     return this.update({ lastMessage: this.detachRight(false) })
   }
 
   releaseAgent(): DockState {
-    return this.update({ lastMessage: this.detachAgent('release') })
+    return this.update({ lastMessage: this.finishAgent('release') })
   }
 
   collapseAgent(): DockState {
-    return this.update({ lastMessage: this.detachAgent('collapse') })
+    return this.update({ lastMessage: this.finishAgent('collapse') })
   }
 
   setAutoSnapQq(enabled: boolean): DockState {
@@ -326,6 +403,7 @@ export class DockManager {
 
   private async tryAutoSnapQq(): Promise<void> {
     if (!this.state.autoSnapQq || this.userReleasedQq) return
+    if (this.agentOccupiesPrimary) return
     if (this.state.mode !== 'qq' || this.state.attachedWindow || !this.state.slotRectDip) return
     const candidate = this.discover('qq')[0]
     if (!candidate) return
@@ -335,6 +413,9 @@ export class DockManager {
   setMode(mode: DockState['mode']): DockState {
     if (mode !== 'qq' && mode !== 'video') throw new Error('无效窗口模式')
     if (this.state.mode === mode) return this.state
+    if (this.agentOccupiesPrimary) {
+      return this.update({ lastError: '请先收起占用主槽位的 AI Agent 窗口' })
+    }
     const message = this.state.attachedWindow ? this.detachRight(true) : null
     const next = this.update({ mode, lastMessage: message })
     if (mode === 'qq' && this.state.autoSnapQq && !this.userReleasedQq) {
@@ -359,7 +440,9 @@ export class DockManager {
     const hadRect = Boolean(this.state.slotRectDip)
     if (sameRect(this.state.slotRectDip, rect)) return
     this.update({ slotRectDip: rect })
-    if (this.state.attachedWindow) {
+    if (this.replacePrimary && this.state.agentWindow) {
+      void this.realignAgent()
+    } else if (this.state.attachedWindow) {
       void this.realignRight()
     } else if (!hadRect && this.state.mode === 'qq' && this.state.autoSnapQq && !this.userReleasedQq) {
       void this.tryAutoSnapQq()
@@ -380,8 +463,9 @@ export class DockManager {
       return
     }
     if (sameRect(this.state.agentSlotRectDip, rect)) return
+    if (!this.replacePrimary && this.resumeDisplacedRight()) void this.realignRight()
     this.update({ agentSlotRectDip: rect })
-    if (this.state.agentWindow) {
+    if (!this.replacePrimary && this.state.agentWindow) {
       void this.realignAgent()
     }
   }
@@ -438,7 +522,7 @@ export class DockManager {
     const aw = this.state.agentWindow
     if (aw) {
       if (win32.windowPid(aw.hwnd) !== aw.pid) {
-        this.detachAgent('release')
+        this.finishAgent('release')
         this.snapshots.delete(aw.hwnd)
         this.persist()
         this.update({ lastError: 'AI Agent 窗口已关闭' })
@@ -454,6 +538,45 @@ export class DockManager {
 
   async realign(): Promise<void> {
     await Promise.all([this.realignRight(), this.realignAgent()])
+  }
+
+  private resetOverflowForAttach(slot: Slot): void {
+    delete this.overflow[slot]
+    // A new attachment dismisses previous detach notices, but not live warnings.
+    const other = slot === 'right' ? 'agent' : 'right'
+    if (this.overflow[other]?.action === 'detached') delete this.overflow[other]
+  }
+
+  private checkOverflow(slot: Slot, w: WindowCandidate, frame: PhysicalRect, target: PhysicalRect): boolean {
+    const extraW = frame.width - target.width
+    const extraH = frame.height - target.height
+    if (extraW <= 16 && extraH <= 16) {
+      delete this.overflow[slot]
+      return true
+    }
+    const title = w.kind === 'other' ? '窗口' : label[w.kind]
+    const detail = [extraW > 16 && `宽度超出 ${extraW} 像素`, extraH > 16 && `高度超出 ${extraH} 像素`]
+      .filter(Boolean).join('，')
+    const reason = `${title} 实测最小尺寸 ${frame.width}×${frame.height} 像素超出当前槽位 ${target.width}×${target.height} 像素（${detail}）`
+    if (extraW <= 220 && extraH <= 220) {
+      this.overflow[slot] = { action: 'warn', message: reason + '，已保留吸附，请增大槽位或解锁窗口' }
+      return true
+    }
+
+    if (slot === 'agent') this.detachAgent('release')
+    else this.detachRight(false)
+    let message = reason + '，已自动取消吸附'
+    if (this.restoreSingleWindow(w.hwnd)) {
+      message += '并恢复原位'
+    } else if (win32.windowPid(w.hwnd) === w.pid && win32.minimizeWindow(w.hwnd)) {
+      message += '，未能恢复原位，已暂时最小化并保留快照'
+    } else {
+      message += '，未能恢复原位，请检查窗口状态及权限'
+    }
+    this.overflow[slot] = { action: 'detached', message }
+    if (slot === 'agent' && this.resumeDisplacedRight()) void this.realignRight()
+    this.update({ lastError: message })
+    return false
   }
 
   async realignRight(): Promise<void> {
@@ -476,18 +599,17 @@ export class DockManager {
       this.update({ lastError: '窗口已失效或无法移动，请检查窗口权限' })
       return
     }
+    if (!this.checkOverflow('right', w, frame, target)) return
     this.raise()
     this.lastRightFrame = frame
-    const extra = frame.width - target.width
     this.update({
-      attachedWindow: { ...w, rectPx: win32.getWindowRect(w.hwnd) ?? frame, isMinimized: false },
-      sizeWarning:
-        extra > 16 ? '窗口最小宽度超出槽位 ' + extra + ' 像素，请加宽右栏或解锁窗口' : null
+      attachedWindow: { ...w, rectPx: win32.getWindowRect(w.hwnd) ?? frame, isMinimized: false }
     })
   }
 
   async realignAgent(): Promise<void> {
-    const { agentWindow: w, agentSlotRectDip: slot } = this.state
+    const w = this.state.agentWindow
+    const slot = this.agentSlot
     if (!w || !slot || this.win.isDestroyed() || this.win.isMinimized()) return
     const revision = ++this.agentRevision
     const valid = () => revision === this.agentRevision && win32.windowPid(w.hwnd) === w.pid
@@ -502,10 +624,11 @@ export class DockManager {
     })
     if (revision !== this.agentRevision) return
     if (!frame) {
-      this.detachAgent('release')
+      this.finishAgent('release')
       this.update({ lastError: 'AI Agent 窗口已失效或无法移动' })
       return
     }
+    if (!this.checkOverflow('agent', w, frame, target)) return
     this.raise()
     this.lastAgentFrame = frame
     this.update({
@@ -520,6 +643,7 @@ export class DockManager {
       error
     })
     if (kind !== 'qq' && kind !== 'pip') return fail('无效窗口类型')
+    if (this.agentOccupiesPrimary) return fail('请先收起占用主槽位的 AI Agent 窗口')
     if (kind === 'qq') this.userReleasedQq = false
     if (this.state.mode !== modeFor[kind]) {
       this.setMode(modeFor[kind])
@@ -528,18 +652,20 @@ export class DockManager {
     const candidate = this.discover(kind).find(w => hwnd === undefined || w.hwnd === hwnd)
     if (!candidate) return fail(kind === 'qq' ? '请先打开 QQ 聊天窗口' : '请先打开浏览器画中画窗口')
     const w = candidate
+    if (this.state.agentWindow?.hwnd === w.hwnd) return fail('该窗口已在 AI Agent 区域展开')
     if (win32.windowPid(w.hwnd) !== w.pid) return fail('窗口已失效')
     if (!this.saveSnapshot(w)) return fail('无法保存恢复快照，已取消吸附')
     if (this.state.attachedWindow && this.state.attachedWindow.hwnd !== w.hwnd) {
       this.detachRight(true)
     }
+    this.resetOverflowForAttach('right')
     this.update({ attachedKind: kind, attachedWindow: w, lastMessage: label[kind] + ' 已吸附' })
     this.ensureFollowTimer()
     await this.realignRight()
     if (this.state.attachedWindow?.hwnd !== w.hwnd) {
       return { ok: false, state: this.state, error: this.state.lastError ?? '吸附已取消' }
     }
-    return { ok: true, state: this.state, warning: this.state.sizeWarning ?? undefined }
+    return { ok: true, state: this.state, warning: this.overflow.right?.message }
   }
 
   async attachAgent(hwnd: string): Promise<DockResult> {
@@ -548,7 +674,10 @@ export class DockManager {
       state: this.update({ lastError: error }),
       error
     })
-    if (!this.state.agentSlotRectDip) return fail('等待界面报告左侧展开区域大小，请稍后再试')
+    if (!this.agentSlot) return fail('等待界面报告 AI Agent 展开区域大小，请稍后再试')
+    if (this.state.attachedWindow?.hwnd === hwnd || this.displacedRight?.hwnd === hwnd) {
+      return fail('该窗口已用于 QQ 或画中画吸附')
+    }
     const w = win32
       .enumTopLevelWindows(true)
       .find(c => c.hwnd === hwnd && c.pid !== process.pid)
@@ -557,19 +686,23 @@ export class DockManager {
     if (this.state.agentWindow && this.state.agentWindow.hwnd !== w.hwnd) {
       this.detachAgent('collapse')
     }
+    if (this.replacePrimary) this.displaceRight()
+    this.resetOverflowForAttach('agent')
     const tagged: WindowCandidate = { ...w, kind: 'agent' }
     this.lastAgentHwnd = tagged.hwnd
-    this.update({ agentWindow: tagged, lastMessage: `${tagged.title} 已在副屏左侧展开` })
+    const area = this.replacePrimary ? '主槽位' : '副屏左侧'
+    this.update({ agentWindow: tagged, lastMessage: `${tagged.title} 已在${area}展开` })
     this.ensureFollowTimer()
     await this.realignAgent()
     if (this.state.agentWindow?.hwnd !== tagged.hwnd) {
       return { ok: false, state: this.state, error: this.state.lastError ?? '展开已取消' }
     }
-    return { ok: true, state: this.state }
+    return { ok: true, state: this.state, warning: this.overflow.agent?.message }
   }
 
   restore(): DockState {
     this.clearPromotedPopups()
+    this.displacedRight = null
     this.detachRight(false)
     this.detachAgent('release')
     if (!this.snapshots.size) return this.update({ lastMessage: '没有待恢复的窗口' })

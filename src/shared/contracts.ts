@@ -33,11 +33,16 @@ export interface DisplayInfo {
 }
 
 export type DisplayFitMode = 'fullscreen' | 'workArea'
+export type LayoutTier = 'portrait' | 'ultrabar' | 'standard' | 'compact'
+export type LayoutOverride = 'auto' | LayoutTier
 
 export interface ShellState {
   displays: DisplayInfo[]
   targetDisplayId: number
   fitMode: DisplayFitMode
+  layoutTier: LayoutTier
+  layoutOverride: LayoutOverride
+  viewportDip: { width: number; height: number }
   alwaysOnTop: boolean
   dimmed: boolean
   touchLocked: boolean
@@ -78,6 +83,7 @@ export interface DockState {
   slotRectDip: DipRect | null
   agentSlotRectDip: DipRect | null
   autoSnapQq: boolean
+  overflowAction?: 'none' | 'warn' | 'detached'
   lastMessage: string | null
   lastError: string | null
   sizeWarning: string | null
@@ -247,6 +253,7 @@ export interface AppPreferences {
   }
   dock: {
     autoSnapQq: boolean
+    layoutOverride: LayoutOverride
     qqShortcut: string
     pipShortcut: string
     agentShortcut: string
