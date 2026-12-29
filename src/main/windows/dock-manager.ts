@@ -82,6 +82,7 @@ function sameRect(a: DipRect | PhysicalRect | null, b: DipRect | PhysicalRect): 
 
 export class DockManager {
   private snapshots = new Map<string, WindowSnapshot>()
+  private promotedPopups = new Map<string, number>() // hwnd -> pid for QQ/Agent child popups (image viewer, chat history, etc.)
   private rightRevision = 0
   private agentRevision = 0
   private followTimer?: NodeJS.Timeout
@@ -148,11 +149,61 @@ export class DockManager {
   private ensureFollowTimer(): void {
     const active = Boolean(this.state.attachedWindow || this.state.agentWindow)
     if (active && !this.followTimer) {
-      this.followTimer = setInterval(() => this.follow(), 350)
+      this.followTimer = setInterval(() => this.follow(), 200)
     } else if (!active && this.followTimer) {
       clearInterval(this.followTimer)
       this.followTimer = undefined
     }
+  }
+
+  private clearPromotedPopups(onlyExe?: string): void {
+    for (const [hwnd, pid] of Array.from(this.promotedPopups.entries())) {
+      if (win32.windowPid(hwnd) === pid) {
+        if (onlyExe) {
+          const w = win32.enumTopLevelWindows(false).find(c => c.hwnd === hwnd)
+          if (w && w.executable.toLowerCase() !== onlyExe.toLowerCase()) continue
+        }
+        win32.raiseWindow(hwnd, false)
+      }
+      this.promotedPopups.delete(hwnd)
+    }
+  }
+
+  private collectAuxiliaryPopups(): string[] {
+    const topMost = this.win.isAlwaysOnTop()
+    if (!topMost) return []
+    const qqDocked = this.state.attachedKind === 'qq' ? this.state.attachedWindow : null
+    const agentDocked = this.state.agentWindow
+    if (!qqDocked && !agentDocked) return []
+
+    const dockedHwnds = new Set<string>()
+    if (this.state.attachedWindow) dockedHwnds.add(this.state.attachedWindow.hwnd)
+    if (agentDocked) dockedHwnds.add(agentDocked.hwnd)
+
+    const livePopups: string[] = []
+    const seen = new Set<string>()
+    for (const w of win32.enumTopLevelWindows(true)) {
+      if (w.pid === process.pid || dockedHwnds.has(w.hwnd) || w.isMinimized) continue
+      if (w.rectPx.width < 100 || w.rectPx.height < 80) continue
+      const isQqPopup = Boolean(qqDocked && /^qq\.exe$/i.test(w.executable))
+      const isAgentPopup = Boolean(agentDocked && w.pid === agentDocked.pid)
+      if (!isQqPopup && !isAgentPopup) continue
+      seen.add(w.hwnd)
+      livePopups.push(w.hwnd)
+      if (!this.promotedPopups.has(w.hwnd)) {
+        this.promotedPopups.set(w.hwnd, w.pid)
+        if (!w.isTopMost) {
+          win32.raiseWindow(w.hwnd, true)
+        }
+      }
+    }
+
+    // Prune closed or hidden popups from tracking map
+    for (const hwnd of Array.from(this.promotedPopups.keys())) {
+      if (!seen.has(hwnd)) this.promotedPopups.delete(hwnd)
+    }
+
+    return livePopups
   }
 
   discover(kind?: DockTargetKind): WindowCandidate[] {
@@ -219,6 +270,7 @@ export class DockManager {
     if (w && win32.windowPid(w.hwnd) === w.pid) {
       const original = this.snapshots.get(w.hwnd)
       if (original) win32.raiseWindow(w.hwnd, original.wasTopMost)
+      if (/^qq\.exe$/i.test(w.executable)) this.clearPromotedPopups('qq.exe')
       if (minimize && win32.minimizeWindow(w.hwnd)) {
         this.ensureFollowTimer()
         return title + ' 已最小化并解锁'
@@ -336,6 +388,8 @@ export class DockManager {
 
   raise(): void {
     const activeHwnds: string[] = []
+    const popups = this.collectAuxiliaryPopups()
+    for (const p of popups) activeHwnds.push(p)
     if (this.state.agentWindow && win32.windowPid(this.state.agentWindow.hwnd) === this.state.agentWindow.pid) {
       activeHwnds.push(this.state.agentWindow.hwnd)
     }
@@ -359,6 +413,13 @@ export class DockManager {
     if (this.win.isDestroyed() || this.win.isMinimized() || !this.win.isVisible()) return
     const wbHwnd = this.getWorkbenchHwnd()
     let needsRaise = false
+
+    // Promote newly opened QQ / Agent auxiliary popups (image viewer, chat history, dialogs)
+    // so they appear cleanly above the TopMost workbench.
+    const popups = this.collectAuxiliaryPopups()
+    if (wbHwnd && popups.some(p => !win32.isWindowAbove(p, wbHwnd))) {
+      needsRaise = true
+    }
 
     const rw = this.state.attachedWindow
     if (rw) {
@@ -508,6 +569,7 @@ export class DockManager {
   }
 
   restore(): DockState {
+    this.clearPromotedPopups()
     this.detachRight(false)
     this.detachAgent('release')
     if (!this.snapshots.size) return this.update({ lastMessage: '没有待恢复的窗口' })
