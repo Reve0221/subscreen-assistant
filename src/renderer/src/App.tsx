@@ -1,8 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, LockOpen, Magnet, Unlock } from 'lucide-react'
+import { ArrowLeft, Bot, LockOpen, Magnet, Unlock } from 'lucide-react'
 import type {
   AgentSession,
   AppPreferences,
+  ChatMessage,
+  ChatMode,
+  ChatProfileInput,
+  ChatStateSnapshot,
   DipRect,
   DockState,
   HomeEntity,
@@ -19,6 +23,7 @@ import type {
 import { clampUiScale, resolveLayoutProfile } from '@shared/layout'
 import { AgentColumn } from './features/agents/AgentColumn'
 import { AppLauncherDrawer } from './features/apps/AppLauncherDrawer'
+import { AiChatPanel } from './features/chat/AiChatPanel'
 import { SharedControlDeck } from './features/dashboard/SharedControlDeck'
 import { TelemetryBlock } from './features/dashboard/TelemetryBlock'
 import { RightSlotColumn } from './features/dock/RightSlotColumn'
@@ -67,10 +72,15 @@ const DEFAULT_DOCK: DockState = {
   attachedWindow: null,
   secondaryQqWindow: null,
   agentWindow: null,
+  chatWindow: null,
   hasSnapshot: false,
   slotRectDip: null,
   secondarySlotRectDip: null,
   agentSlotRectDip: null,
+  chatSlotRectDip: null,
+  chatStatus: 'idle',
+  chatSuspendReasons: [],
+  chatWarning: null,
   autoSnapQq: true,
   qqDualMode: false,
   qqDualSplit: 'top-bottom',
@@ -78,6 +88,15 @@ const DEFAULT_DOCK: DockState = {
   lastMessage: null,
   lastError: null,
   sizeWarning: null
+}
+
+const DEFAULT_CHAT: ChatStateSnapshot = {
+  mode: 'api',
+  activeProfileId: 'gemini-flash',
+  activeWebSiteId: 'deepseek-web',
+  profiles: [],
+  webBookmarks: [],
+  encryptionAvailable: false
 }
 
 const DEFAULT_HOME: HomeStateSnapshot = {
@@ -125,6 +144,11 @@ export default function App(): React.ReactElement {
   const [homeState, setHomeState] = useState<HomeStateSnapshot>(DEFAULT_HOME)
   const [quickApps, setQuickApps] = useState<QuickAppItem[]>([])
   const [agentApps, setAgentApps] = useState<QuickAppItem[]>([])
+  const [chatState, setChatState] = useState<ChatStateSnapshot>(DEFAULT_CHAT)
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
+  const [streamingRequestId, setStreamingRequestId] = useState<string | null>(null)
+  const [chatExpanded, setChatExpanded] = useState(false)
+  const [altTierChatOpen, setAltTierChatOpen] = useState(false)
   const [preferences, setPreferences] = useState<AppPreferences>(DEFAULT_PREFS)
   const [leftDrawer, setLeftDrawer] = useState<'none' | 'home' | 'apps' | 'agentApps' | 'settings'>('none')
   const [busyEntities, setBusyEntities] = useState<Set<string>>(() => new Set())
@@ -135,6 +159,7 @@ export default function App(): React.ReactElement {
     height: window.innerHeight || 1080
   }))
   const agentStageRef = useRef<HTMLDivElement | null>(null)
+  const activeStreamMapRef = useRef<Map<string, string>>(new Map())
 
   const showToast = useCallback((message: string) => {
     setToast(message)
@@ -202,6 +227,7 @@ export default function App(): React.ReactElement {
     void api.home.getState().then(setHomeState)
     void api.apps.list().then(setQuickApps)
     void api.agentApps.list().then(setAgentApps)
+    void api.chat.getState().then(setChatState)
     void api.settings.get().then(setPreferences)
 
     const unsubs = [
@@ -213,7 +239,26 @@ export default function App(): React.ReactElement {
         else if (next.lastMessage) showToast(next.lastMessage)
       }),
       api.agents.onUpdate(setAgents),
-      api.home.onStateChanged(setHomeState)
+      api.home.onStateChanged(setHomeState),
+      api.chat.onStateChanged(setChatState),
+      api.chat.onStreamEvent((ev) => {
+        const msgId = activeStreamMapRef.current.get(ev.requestId)
+        if (!msgId) return
+        if (ev.type === 'delta') {
+          setChatMessages((prev) =>
+            prev.map((m) => (m.id === msgId ? { ...m, content: m.content + ev.text } : m))
+          )
+        } else if (ev.type === 'done' || ev.type === 'cancelled') {
+          activeStreamMapRef.current.delete(ev.requestId)
+          setStreamingRequestId((cur) => (cur === ev.requestId ? null : cur))
+        } else if (ev.type === 'error') {
+          activeStreamMapRef.current.delete(ev.requestId)
+          setStreamingRequestId((cur) => (cur === ev.requestId ? null : cur))
+          setChatMessages((prev) =>
+            prev.map((m) => (m.id === msgId ? { ...m, error: ev.message } : m))
+          )
+        }
+      })
     ]
 
     return () => {
@@ -266,6 +311,203 @@ export default function App(): React.ReactElement {
 
   const handleSecondarySlotRectChange = useCallback((rect: DipRect) => {
     void window.assistant?.dock.updateSecondarySlotRect(rect)
+  }, [])
+
+  const handleChatSlotRectChange = useCallback((rect: DipRect | null) => {
+    void window.assistant?.dock.updateChatSlotRect(rect)
+  }, [])
+
+  // Auto-suspend desktop chat window whenever drawers are open or non-desktop mode active
+  useEffect(() => {
+    void window.assistant?.dock.setChatSuspended('drawer-open', leftDrawer !== 'none')
+  }, [leftDrawer])
+
+  useEffect(() => {
+    void window.assistant?.dock.setChatSuspended('mode-change', chatState.mode !== 'desktop')
+  }, [chatState.mode])
+
+  const handleDiscoverChatWindows = useCallback(async (): Promise<WindowCandidate[]> => {
+    if (!window.assistant) return []
+    return window.assistant.dock.discover('chat')
+  }, [])
+
+  const handleAttachChat = useCallback(
+    async (hwnd?: string) => {
+      if (!window.assistant) return
+      const res = await window.assistant.dock.attachChat(hwnd)
+      setDock(res.state)
+      if (!res.ok && res.error) showToast(res.error)
+      else if (res.warning) showToast(res.warning)
+      else showToast('桌面 AI 窗口已吸附对齐')
+    },
+    [showToast]
+  )
+
+  const handleReleaseChat = useCallback(async () => {
+    if (!window.assistant) return
+    const next = await window.assistant.dock.releaseChat()
+    setDock(next)
+    showToast('已释放桌面 AI 窗口并恢复原状')
+  }, [showToast])
+
+  const handleLaunchGemini = useCallback(async () => {
+    if (!window.assistant) return
+    const res = await window.assistant.dock.launchGemini()
+    if (res.ok) showToast('正在唤起 Gemini 桌面端')
+    else showToast(res.error ?? '未检测到本机 Gemini 桌面端')
+  }, [showToast])
+
+  const handleQuickDockGemini = useCallback(async () => {
+    if (!window.assistant) return
+    const next = await window.assistant.chat.setMode('desktop')
+    setChatState(next)
+    setLeftDrawer('none')
+    // Wait briefly so 'drawer-open' & 'mode-change' suspensions clear and ResizeObserver reports slot rect
+    window.setTimeout(() => {
+      void handleAttachChat()
+    }, 180)
+  }, [handleAttachChat])
+
+  const handleSetChatMode = useCallback(async (mode: ChatMode) => {
+    if (!window.assistant) return
+    const next = await window.assistant.chat.setMode(mode)
+    setChatState(next)
+  }, [])
+
+  const handleSetActiveChatProfile = useCallback(async (profileId: string) => {
+    if (!window.assistant) return
+    const next = await window.assistant.chat.setActiveProfile(profileId)
+    setChatState(next)
+  }, [])
+
+  const handleSetActiveChatWeb = useCallback(async (webSiteId: string) => {
+    if (!window.assistant) return
+    const next = await window.assistant.chat.setActiveWeb(webSiteId)
+    setChatState(next)
+  }, [])
+
+  const handleSaveChatProfile = useCallback(
+    async (profile: ChatProfileInput) => {
+      if (!window.assistant) return
+      const next = await window.assistant.chat.saveProfile(profile)
+      setChatState(next)
+      showToast('AI 渠道已保存')
+    },
+    [showToast]
+  )
+
+  const handleDeleteChatProfile = useCallback(
+    async (profileId: string) => {
+      if (!window.assistant) return
+      const next = await window.assistant.chat.deleteProfile(profileId)
+      setChatState(next)
+      showToast('已删除 AI 渠道')
+    },
+    [showToast]
+  )
+
+  const handleSetChatKey = useCallback(
+    async (profileId: string, apiKey: string): Promise<boolean> => {
+      if (!window.assistant) return false
+      const res = await window.assistant.chat.setKey(profileId, apiKey)
+      setChatState(res.state)
+      if (!res.ok) {
+        showToast(res.error ?? '保存密钥失败')
+        return false
+      }
+      showToast('API Key 已通过 DPAPI 加密保存')
+      return true
+    },
+    [showToast]
+  )
+
+  const handleClearChatKey = useCallback(
+    async (profileId: string) => {
+      if (!window.assistant) return
+      const next = await window.assistant.chat.clearKey(profileId)
+      setChatState(next)
+      showToast('已清除该渠道加密密钥')
+    },
+    [showToast]
+  )
+
+  const handleTestChatConnection = useCallback(async (profileId: string) => {
+    if (!window.assistant) return { ok: false, error: '接口不可用' }
+    return window.assistant.chat.testConnection(profileId)
+  }, [])
+
+  const handleSendChatMessage = useCallback(
+    async (content: string) => {
+      if (!window.assistant) return
+      const activeProfile =
+        chatState.profiles.find((p) => p.id === chatState.activeProfileId) ??
+        chatState.profiles[0]
+      if (!activeProfile) {
+        showToast('请先在设置中配置 AI 渠道')
+        return
+      }
+      if (!activeProfile.hasKey) {
+        showToast('当前渠道尚未配置 API Key，请点击设置录入')
+        setLeftDrawer('settings')
+        return
+      }
+
+      const now = Date.now()
+      const userMsg: ChatMessage = {
+        id: `u-${now}`,
+        role: 'user',
+        content,
+        createdAt: now
+      }
+      const assistantMsgId = `a-${now}`
+      const requestId = `req-${now}-${Math.random().toString(36).slice(2, 7)}`
+      const assistantMsg: ChatMessage = {
+        id: assistantMsgId,
+        role: 'assistant',
+        content: '',
+        createdAt: now,
+        model: activeProfile.model
+      }
+
+      const history = [
+        ...chatMessages
+          .filter((m) => !m.error && m.content.trim())
+          .slice(-14)
+          .map((m) => ({ role: m.role, content: m.content })),
+        { role: 'user' as const, content }
+      ]
+
+      activeStreamMapRef.current.set(requestId, assistantMsgId)
+      setStreamingRequestId(requestId)
+      setChatMessages((prev) => [...prev, userMsg, assistantMsg])
+
+      const res = await window.assistant.chat.send({
+        requestId,
+        profileId: activeProfile.id,
+        messages: history
+      })
+      if (!res.ok) {
+        activeStreamMapRef.current.delete(requestId)
+        setStreamingRequestId(null)
+        setChatMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId ? { ...m, error: res.error ?? '请求启动失败' } : m
+          )
+        )
+      }
+    },
+    [chatMessages, chatState.activeProfileId, chatState.profiles, showToast]
+  )
+
+  const handleCancelChatStream = useCallback(async () => {
+    if (!window.assistant || !streamingRequestId) return
+    await window.assistant.chat.cancel(streamingRequestId)
+    activeStreamMapRef.current.delete(streamingRequestId)
+    setStreamingRequestId(null)
+  }, [streamingRequestId])
+
+  const handleOpenChatExternal = useCallback(async (url: string) => {
+    await window.assistant?.chat.openExternal(url)
   }, [])
 
   const handleDiscover = useCallback(async (kind: 'qq' | 'pip'): Promise<WindowCandidate[]> => {
@@ -575,19 +817,32 @@ export default function App(): React.ReactElement {
         }
       />
     ) : leftDrawer === 'settings' ? (
-        <SettingsDrawer
-          shell={shell}
-          liveUiScale={liveUiScale}
-          homeState={homeState}
-          preferences={preferences}
-          onClose={() => setLeftDrawer('none')}
-          onSavePreferences={handleSavePreferences}
-          onPreviewUiScale={setLiveUiScale}
-          onCommitUiScale={handleCommitUiScale}
-          onToggleAutoUiScale={handleToggleAutoUiScale}
-          onConfigureHa={handleConfigureHa}
+      <SettingsDrawer
+        shell={shell}
+        dock={dock}
+        liveUiScale={liveUiScale}
+        homeState={homeState}
+        chatState={chatState}
+        chatExpanded={chatExpanded}
+        preferences={preferences}
+        onClose={() => setLeftDrawer('none')}
+        onSavePreferences={handleSavePreferences}
+        onPreviewUiScale={setLiveUiScale}
+        onCommitUiScale={handleCommitUiScale}
+        onToggleAutoUiScale={handleToggleAutoUiScale}
+        onConfigureHa={handleConfigureHa}
         onClearHaToken={handleClearHaToken}
         onSwitchProvider={handleSwitchProvider}
+        onSetChatMode={handleSetChatMode}
+        onToggleChatExpanded={() => setChatExpanded((v) => !v)}
+        onQuickDockGemini={() => void handleQuickDockGemini()}
+        onReleaseChat={() => void handleReleaseChat()}
+        onLaunchGemini={() => void handleLaunchGemini()}
+        onSaveChatProfile={handleSaveChatProfile}
+        onDeleteChatProfile={handleDeleteChatProfile}
+        onSetChatKey={handleSetChatKey}
+        onClearChatKey={handleClearChatKey}
+        onTestChatConnection={handleTestChatConnection}
         onSetDisplay={(id) => void window.assistant?.shell.setDisplay(id)}
         onSetFitMode={(mode) => void window.assistant?.shell.setFitMode(mode)}
         onRestoreAll={() => void handleRestore()}
@@ -665,6 +920,30 @@ export default function App(): React.ReactElement {
     />
   )
 
+  const aiChatProps = {
+    chatState,
+    dock,
+    messages: chatMessages,
+    streamingRequestId,
+    desktopSupported: profile.tier === 'standard',
+    onSetMode: (mode: ChatMode) => void handleSetChatMode(mode),
+    onSetActiveProfile: (id: string) => void handleSetActiveChatProfile(id),
+    onSetActiveWeb: (id: string) => void handleSetActiveChatWeb(id),
+    onSendMessage: (text: string) => void handleSendChatMessage(text),
+    onCancelStream: () => void handleCancelChatStream(),
+    onClearMessages: () => {
+      if (streamingRequestId) void handleCancelChatStream()
+      setChatMessages([])
+    },
+    onOpenSettings: () => setLeftDrawer('settings'),
+    onOpenExternal: (url: string) => void handleOpenChatExternal(url),
+    onChatSlotRectChange: handleChatSlotRectChange,
+    onDiscoverChatWindows: handleDiscoverChatWindows,
+    onAttachChat: (hwnd?: string) => void handleAttachChat(hwnd),
+    onReleaseChat: () => void handleReleaseChat(),
+    onLaunchGemini: () => void handleLaunchGemini()
+  }
+
   return (
     <main className={`app-shell tier-${profile.tier} ${shell.dimmed ? 'dimmed' : ''}`}>
       {/* ==================== TIER 1: STANDARD WIDESCREEN (Astra-Consensus 3-Col + Dual Split) ==================== */}
@@ -678,7 +957,17 @@ export default function App(): React.ReactElement {
           </section>
 
           <section className="panel std-center">
-            <SharedControlDeck {...sharedDeckProps} variant="stacked" />
+            {!chatExpanded && (
+              <>
+                <SharedControlDeck {...sharedDeckProps} variant="stacked" />
+                <div className="divider-line" />
+              </>
+            )}
+            <AiChatPanel
+              {...aiChatProps}
+              expanded={chatExpanded}
+              onToggleExpand={() => setChatExpanded((v) => !v)}
+            />
           </section>
 
           {/* Left + Center Combined Agent Dock Overlay (Side-by-side with QQ) */}
@@ -734,13 +1023,33 @@ export default function App(): React.ReactElement {
           </div>
 
           <section className="panel cmp-left">
-            <div className="cmp-agents-wrap">
-              <AgentColumn {...agentProps} variant="compact-grid" />
+            <div className="alt-chat-switch-bar">
+              <button
+                className={`chat-sub-pill ${!altTierChatOpen ? 'active' : ''}`}
+                onClick={() => setAltTierChatOpen(false)}
+              >
+                Agent 与控制
+              </button>
+              <button
+                className={`chat-sub-pill ${altTierChatOpen ? 'active' : ''}`}
+                onClick={() => setAltTierChatOpen(true)}
+              >
+                <Bot size={11} /> 日常 AI 对话
+              </button>
             </div>
-            <div className="divider-line" />
-            <div className="cmp-shared-wrap">
-              <SharedControlDeck {...sharedDeckProps} variant="side-by-side" />
-            </div>
+            {altTierChatOpen ? (
+              <AiChatPanel {...aiChatProps} />
+            ) : (
+              <>
+                <div className="cmp-agents-wrap">
+                  <AgentColumn {...agentProps} variant="compact-grid" />
+                </div>
+                <div className="divider-line" />
+                <div className="cmp-shared-wrap">
+                  <SharedControlDeck {...sharedDeckProps} variant="side-by-side" />
+                </div>
+              </>
+            )}
             {drawerNode}
           </section>
 
@@ -758,7 +1067,25 @@ export default function App(): React.ReactElement {
 
           <section className="panel bar-center">
             <TelemetryBlock {...telemetryProps} variant="bar-strip" />
-            <SharedControlDeck {...sharedDeckProps} variant="ultrabar" />
+            <div className="alt-chat-switch-bar">
+              <button
+                className={`chat-sub-pill ${!altTierChatOpen ? 'active' : ''}`}
+                onClick={() => setAltTierChatOpen(false)}
+              >
+                家居与快捷打开
+              </button>
+              <button
+                className={`chat-sub-pill ${altTierChatOpen ? 'active' : ''}`}
+                onClick={() => setAltTierChatOpen(true)}
+              >
+                <Bot size={11} /> 日常 AI 对话
+              </button>
+            </div>
+            {altTierChatOpen ? (
+              <AiChatPanel {...aiChatProps} />
+            ) : (
+              <SharedControlDeck {...sharedDeckProps} variant="ultrabar" />
+            )}
           </section>
 
           {rightSlotNode('bar-right')}
@@ -774,13 +1101,33 @@ export default function App(): React.ReactElement {
 
           {rightSlotNode('prt-primary')}
 
-          <section className="panel prt-agents">
-            <AgentColumn {...agentProps} variant="portrait" />
-          </section>
+          {altTierChatOpen ? (
+            <section className="panel prt-chat-full">
+              <div className="alt-chat-switch-bar">
+                <button className="chat-sub-pill" onClick={() => setAltTierChatOpen(false)}>
+                  返回 Agent 与控制
+                </button>
+                <span className="pill cyan">日常 AI 对话</span>
+              </div>
+              <AiChatPanel {...aiChatProps} />
+            </section>
+          ) : (
+            <>
+              <section className="panel prt-agents">
+                <AgentColumn {...agentProps} variant="portrait" />
+              </section>
 
-          <section className="panel prt-shared">
-            <SharedControlDeck {...sharedDeckProps} variant="stacked" />
-          </section>
+              <section className="panel prt-shared">
+                <div className="alt-chat-switch-bar">
+                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>控制区</span>
+                  <button className="chat-sub-pill" onClick={() => setAltTierChatOpen(true)}>
+                    <Bot size={11} /> 切到日常 AI 对话
+                  </button>
+                </div>
+                <SharedControlDeck {...sharedDeckProps} variant="stacked" />
+              </section>
+            </>
+          )}
 
           {drawerNode && <div className="prt-drawer-host">{drawerNode}</div>}
         </>

@@ -231,6 +231,35 @@ export function isMinimized(hwnd: string): boolean {
   return safe(false, api => !!api.iconic(BigInt(hwnd)))
 }
 
+export function isVisible(hwnd: string): boolean {
+  return safe(false, api => !!api.visible(BigInt(hwnd)))
+}
+
+export function isResizableStyle(hwnd: string): boolean {
+  return safe(false, api => !!(api.style(BigInt(hwnd), -16) & 0x00040000)) // GWL_STYLE / WS_THICKFRAME
+}
+
+export function getOwnerWindow(hwnd: string): string | null {
+  return safe(null, api => {
+    const owner = api.getWindow(BigInt(hwnd), 4) // GW_OWNER
+    return owner ? String(owner) : null
+  })
+}
+
+export function showWindowNoActivate(hwnd: string): boolean {
+  return safe(false, api => {
+    api.show(BigInt(hwnd), 4) // SW_SHOWNOACTIVATE
+    return isVisible(hwnd)
+  })
+}
+
+export function hideWindow(hwnd: string): boolean {
+  return safe(false, api => {
+    api.show(BigInt(hwnd), 0) // SW_HIDE
+    return !!windowPid(hwnd) && !api.visible(BigInt(hwnd))
+  })
+}
+
 export async function moveWindowPhysical(
   hwnd: string, target: PhysicalRect,
   options: { noActivate: boolean; topMost?: boolean; valid?: () => boolean } = { noActivate: true }
@@ -241,9 +270,12 @@ export async function moveWindowPhysical(
   const insertAfter = options.topMost ? -1 : 0
   const moved = () => geometry(false, api => {
     const handle = BigInt(hwnd)
+    if (!api.visible(handle)) api.show(handle, options.noActivate ? 4 : 5)
+    if (!valid()) return false
     if (api.iconic(handle) || api.zoomed(handle)) {
       api.show(handle, options.noActivate ? 4 : 9) // SW_SHOWNOACTIVATE / SW_RESTORE
     }
+    if (!valid()) return false
     const outer = getWindowRect(hwnd)
     if (!outer) return false
     const frame = getExtendedFrameBounds(hwnd) ?? outer

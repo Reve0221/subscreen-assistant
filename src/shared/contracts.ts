@@ -61,8 +61,15 @@ export interface ShellState {
 
 /* ==================== Win32 Dock Manager ==================== */
 
-export type DockTargetKind = 'qq' | 'pip' | 'agent'
+export type DockTargetKind = 'qq' | 'pip' | 'agent' | 'chat'
 export type QqDualSplit = 'top-bottom' | 'left-right'
+export type ChatDockStatus =
+  | 'idle'
+  | 'attaching'
+  | 'attached'
+  | 'suspended'
+  | 'incompatible'
+  | 'error'
 
 export interface WindowCandidate {
   hwnd: string
@@ -83,10 +90,15 @@ export interface DockState {
   attachedWindow: WindowCandidate | null
   secondaryQqWindow: WindowCandidate | null
   agentWindow: WindowCandidate | null
+  chatWindow: WindowCandidate | null
   hasSnapshot: boolean
   slotRectDip: DipRect | null
   secondarySlotRectDip: DipRect | null
   agentSlotRectDip: DipRect | null
+  chatSlotRectDip: DipRect | null
+  chatStatus: ChatDockStatus
+  chatSuspendReasons: string[]
+  chatWarning: string | null
   autoSnapQq: boolean
   qqDualMode: boolean
   qqDualSplit: QqDualSplit
@@ -269,6 +281,66 @@ export interface AppPreferences {
   }
 }
 
+/* ==================== Daily AI Chat Hub (API / Web / Desktop) ==================== */
+
+export type ChatMode = 'api' | 'web' | 'desktop'
+export type ChatProvider = 'gemini' | 'deepseek' | 'openai-compatible'
+
+export interface ChatProfile {
+  id: string
+  name: string
+  provider: ChatProvider
+  baseUrl: string
+  model: string
+  systemPrompt?: string
+  hasKey: boolean
+}
+
+export interface ChatProfileInput {
+  id?: string
+  name: string
+  provider: ChatProvider
+  baseUrl: string
+  model: string
+  systemPrompt?: string
+}
+
+export interface ChatWebBookmark {
+  id: string
+  label: string
+  url: string
+}
+
+export interface ChatMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  createdAt: number
+  model?: string
+  error?: string
+}
+
+export interface ChatStateSnapshot {
+  mode: ChatMode
+  activeProfileId: string
+  activeWebSiteId: string
+  profiles: ChatProfile[]
+  webBookmarks: ChatWebBookmark[]
+  encryptionAvailable: boolean
+}
+
+export interface ChatSendRequest {
+  requestId: string
+  profileId: string
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>
+}
+
+export type ChatStreamEvent =
+  | { requestId: string; type: 'delta'; text: string }
+  | { requestId: string; type: 'done' }
+  | { requestId: string; type: 'cancelled' }
+  | { requestId: string; type: 'error'; message: string }
+
 /* ==================== Media Control ==================== */
 
 export type MediaCommand = 'play_pause' | 'next' | 'prev' | 'volume_up' | 'volume_down' | 'mute'
@@ -297,16 +369,21 @@ export const IPC = {
   DOCK_UPDATE_SLOT_RECT: 'dock:update-slot-rect',
   DOCK_UPDATE_SECONDARY_SLOT_RECT: 'dock:update-secondary-slot-rect',
   DOCK_UPDATE_AGENT_SLOT_RECT: 'dock:update-agent-slot-rect',
+  DOCK_UPDATE_CHAT_SLOT_RECT: 'dock:update-chat-slot-rect',
   DOCK_DISCOVER: 'dock:discover',
   DOCK_ATTACH: 'dock:attach',
   DOCK_ATTACH_SECONDARY_QQ: 'dock:attach-secondary-qq',
   DOCK_ATTACH_AGENT: 'dock:attach-agent',
+  DOCK_ATTACH_CHAT: 'dock:attach-chat',
   DOCK_RELEASE: 'dock:release',
   DOCK_RELEASE_SECONDARY_QQ: 'dock:release-secondary-qq',
   DOCK_SWAP_QQ_SLOTS: 'dock:swap-qq-slots',
   DOCK_SHOW_QQ: 'dock:show-qq',
   DOCK_RELEASE_AGENT: 'dock:release-agent',
   DOCK_COLLAPSE_AGENT: 'dock:collapse-agent',
+  DOCK_RELEASE_CHAT: 'dock:release-chat',
+  DOCK_SET_CHAT_SUSPENDED: 'dock:set-chat-suspended',
+  DOCK_LAUNCH_GEMINI: 'dock:launch-gemini',
   DOCK_RESTORE: 'dock:restore',
   DOCK_STATE_CHANGED: 'dock:state-changed',
 
@@ -346,6 +423,22 @@ export const IPC = {
   AGENT_APPS_SAVE: 'agent-apps:save',
   AGENT_APPS_LAUNCH: 'agent-apps:launch',
 
+  // Daily AI Chat Hub
+  CHAT_GET_STATE: 'chat:get-state',
+  CHAT_SET_MODE: 'chat:set-mode',
+  CHAT_SET_ACTIVE_PROFILE: 'chat:set-active-profile',
+  CHAT_SET_ACTIVE_WEB: 'chat:set-active-web',
+  CHAT_SAVE_PROFILE: 'chat:save-profile',
+  CHAT_DELETE_PROFILE: 'chat:delete-profile',
+  CHAT_SET_KEY: 'chat:set-key',
+  CHAT_CLEAR_KEY: 'chat:clear-key',
+  CHAT_TEST_CONNECTION: 'chat:test-connection',
+  CHAT_SEND: 'chat:send',
+  CHAT_CANCEL: 'chat:cancel',
+  CHAT_OPEN_EXTERNAL: 'chat:open-external',
+  CHAT_STATE_CHANGED: 'chat:state-changed',
+  CHAT_STREAM_EVENT: 'chat:stream-event',
+
   // Media
   MEDIA_COMMAND: 'media:command'
 } as const
@@ -374,16 +467,21 @@ export interface AssistantApi {
     updateSlotRect: (rect: DipRect) => Promise<void>
     updateSecondarySlotRect: (rect: DipRect) => Promise<void>
     updateAgentSlotRect: (rect: DipRect) => Promise<void>
+    updateChatSlotRect: (rect: DipRect | null) => Promise<void>
     discover: (kind?: DockTargetKind) => Promise<WindowCandidate[]>
     attach: (kind: 'qq' | 'pip', hwnd?: string) => Promise<DockResult>
     attachSecondaryQq: (hwnd?: string) => Promise<DockResult>
     attachAgent: (hwnd: string) => Promise<DockResult>
+    attachChat: (hwnd?: string) => Promise<DockResult>
     release: () => Promise<DockState>
     releaseSecondaryQq: () => Promise<DockState>
     swapQqSlots: () => Promise<DockState>
     showQq: (hwnd?: string) => Promise<{ ok: boolean; error?: string; message?: string }>
     releaseAgent: () => Promise<DockState>
     collapseAgent: () => Promise<DockState>
+    releaseChat: () => Promise<DockState>
+    setChatSuspended: (reason: string, suspended: boolean) => Promise<DockState>
+    launchGemini: () => Promise<{ ok: boolean; error?: string }>
     restore: () => Promise<DockState>
     onStateChanged: (cb: (state: DockState) => void) => () => void
   }
@@ -422,6 +520,22 @@ export interface AssistantApi {
     list: () => Promise<QuickAppItem[]>
     save: (items: QuickAppItem[]) => Promise<QuickAppItem[]>
     launch: (id: string) => Promise<{ ok: boolean; error?: string }>
+  }
+  chat: {
+    getState: () => Promise<ChatStateSnapshot>
+    setMode: (mode: ChatMode) => Promise<ChatStateSnapshot>
+    setActiveProfile: (profileId: string) => Promise<ChatStateSnapshot>
+    setActiveWeb: (webSiteId: string) => Promise<ChatStateSnapshot>
+    saveProfile: (profile: ChatProfileInput) => Promise<ChatStateSnapshot>
+    deleteProfile: (profileId: string) => Promise<ChatStateSnapshot>
+    setKey: (profileId: string, apiKey: string) => Promise<{ ok: boolean; state: ChatStateSnapshot; error?: string }>
+    clearKey: (profileId: string) => Promise<ChatStateSnapshot>
+    testConnection: (profileId: string) => Promise<{ ok: boolean; message?: string; error?: string }>
+    send: (request: ChatSendRequest) => Promise<{ ok: boolean; error?: string }>
+    cancel: (requestId: string) => Promise<{ ok: boolean }>
+    openExternal: (url: string) => Promise<{ ok: boolean; error?: string }>
+    onStateChanged: (cb: (state: ChatStateSnapshot) => void) => () => void
+    onStreamEvent: (cb: (event: ChatStreamEvent) => void) => () => void
   }
   media: {
     send: (command: MediaCommand) => Promise<{ ok: boolean }>

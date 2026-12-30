@@ -193,10 +193,18 @@ export const RightSlotColumn: React.FC<RightSlotColumnProps> = ({
     <section
       className={`panel primary-slot-panel ${className}`}
       style={{
-        padding: isQqDockedSingleFull ? 4 : isAgentOccupyingPrimary ? 6 : isQqDualActive ? 6 : 10,
-        gap: isQqDockedSingleFull ? 0 : isQqDualActive ? 6 : 8
+        padding: isQqDockedSingleFull || isQqDualActive ? 4 : isAgentOccupyingPrimary ? 6 : 10,
+        gap: isQqDockedSingleFull || isQqDualActive ? 0 : 8
       }}
     >
+      {/* Subtle Apple-style top edge hover cue when QQ single/dual occupies full physical height */}
+      {(isQqDockedSingleFull || isQqDualActive) && (
+        <div
+          className="island-edge-hint"
+          title="鼠标移至右栏顶部边缘浮出 Apple 风格快捷控制浮栏（上下/左右/互换/解锁/退出双开）"
+        />
+      )}
+
       {/* When Agent replaces the primary slot in Compact / UltraBar / Portrait */}
       {isAgentOccupyingPrimary && (
         <div className="panel-header" style={{ padding: '0 4px' }}>
@@ -217,79 +225,7 @@ export const RightSlotColumn: React.FC<RightSlotColumnProps> = ({
         </div>
       )}
 
-      {/* Slim dual-mode control bar */}
-      {isQqDualActive && (
-        <div className="panel-header" style={{ padding: '0 4px', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-            <span className={`status-dot ${dualAttachedCount === 2 ? 'emerald' : 'amber'}`} />
-            <span className="panel-title">QQ 双开</span>
-            <span className={`pill ${dualAttachedCount === 2 ? 'emerald' : 'amber'}`}>
-              {dualAttachedCount}/2
-            </span>
-          </div>
-
-          <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
-            <div className="segmented" style={{ padding: 2, gap: 2 }}>
-              <button
-                className={`segmented-btn ${dock.qqDualSplit === 'top-bottom' ? 'active' : ''}`}
-                style={{ minHeight: 30, padding: '0 8px', fontSize: 12 }}
-                onClick={() => onSetQqDualSplit('top-bottom')}
-                title="上下平分显示两个 QQ 界面"
-              >
-                <Rows2 size={13} /> 上下
-              </button>
-              <button
-                className={`segmented-btn ${dock.qqDualSplit === 'left-right' ? 'active' : ''}`}
-                style={{ minHeight: 30, padding: '0 8px', fontSize: 12 }}
-                onClick={() => onSetQqDualSplit('left-right')}
-                title="左右平分显示两个 QQ 界面"
-              >
-                <Columns2 size={13} /> 左右
-              </button>
-            </div>
-
-            {dualAttachedCount > 0 && (
-              <button
-                className="touch-btn compact"
-                style={{ minHeight: 34, padding: '0 8px', fontSize: 12 }}
-                onClick={onSwapQqSlots}
-                title="互换两个 QQ 窗口位置"
-              >
-                <ArrowLeftRight size={13} /> 互换
-              </button>
-            )}
-
-            <button
-              className="touch-btn compact"
-              style={{ minHeight: 34, padding: '0 8px', fontSize: 12 }}
-              onClick={() => void refreshCandidates('qq')}
-              title="重新扫描 QQ 窗口"
-            >
-              <RefreshCw size={13} /> 扫描 ({candidates.length})
-            </button>
-
-            {dualAttachedCount < 2 && (
-              <button
-                className="touch-btn compact amber"
-                style={{ minHeight: 34, padding: '0 8px', fontSize: 12 }}
-                onClick={() => onShowQq()}
-                title="将 QQ 窗口显示到前台"
-              >
-                <ExternalLink size={13} /> 显示 QQ
-              </button>
-            )}
-
-            <button
-              className="touch-btn compact"
-              style={{ minHeight: 34, padding: '0 9px', fontSize: 12 }}
-              onClick={() => onSetQqDualMode(false)}
-              title="退出双开并恢复单 QQ 满屏槽位"
-            >
-              退出双开
-            </button>
-          </div>
-        </div>
-      )}
+      {/* Dual-mode control bar moved to Apple-style edge hover floating island (0px physical height!) */}
 
       {/* Normal header when NOT full-height single QQ, NOT dual QQ, and NOT agent-occupying */}
       {!isQqDockedSingleFull && !isQqDualActive && !isAgentOccupyingPrimary && (

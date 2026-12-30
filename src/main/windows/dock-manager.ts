@@ -1,4 +1,6 @@
-import { globalShortcut, screen, type BrowserWindow } from 'electron'
+import { globalShortcut, screen, shell, type BrowserWindow } from 'electron'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import type {
   DipRect,
   DockResult,
@@ -21,9 +23,12 @@ interface WindowSnapshot {
   placement: win32.WindowPlacement
   originalRectPx: PhysicalRect
   wasTopMost: boolean
+  wasVisible?: boolean
+  wasMinimized?: boolean
 }
 
-type Slot = 'right' | 'secondary' | 'agent'
+type Slot = 'right' | 'secondary' | 'agent' | 'chat'
+type PopupGroup = 'qq' | 'agent' | 'chat'
 interface Overflow {
   action: 'warn' | 'detached'
   message: string
@@ -33,12 +38,37 @@ const file = 'dock-snapshot.json'
 const pipTitle = /画中画|picture[\s-]+in[\s-]+picture/i
 const browsers = /^(chrome|msedge|firefox|brave|arc)\.exe$/i
 const agentPattern = /\b(t3[\s-]*code|antigravity|codex|claude|dsh|cursor|windsurf|trae|kiro|opencode)\b/i
-const label = { qq: 'QQ', pip: '画中画', agent: 'AI Agent' } as const
+const label = { qq: 'QQ', pip: '画中画', agent: 'AI Agent', chat: '桌面对话' } as const
 const modeFor = { qq: 'qq', pip: 'video' } as const
+const chatSizeWarning = '当前区域不足以容纳该窗口，可点击「整列展开」或切换 API/网页模式'
+
+function chatCandidate(w: WindowCandidate): boolean {
+  if (w.pid === process.pid || w.rectPx.width <= 0 || w.rectPx.height <= 0) return false
+  if (/^gemini\.exe$/i.test(w.executable)) {
+    return w.className === 'Chrome_WidgetWin_1' && win32.isResizableStyle(w.hwnd) &&
+      !/^google gemini$/i.test(w.title)
+  }
+  if (!w.isVisible || !/^(chatgpt|claude|doubao|deepseek|aihub)\.exe$/i.test(w.executable)) return false
+  const normal = w.isMinimized && win32.getWindowPlacement(w.hwnd)?.rcNormalPosition
+  return normal ? normal.right - normal.left >= 260 && normal.bottom - normal.top >= 200
+    : w.rectPx.width >= 260 && w.rectPx.height >= 200
+}
+
+function fitsChatSlot(frame: PhysicalRect, target: PhysicalRect): boolean {
+  const dx = frame.x - target.x
+  const dy = frame.y - target.y
+  return [dx, dy, dx + frame.width - target.width, dy + frame.height - target.height]
+    .every(offset => Math.abs(offset) <= 8)
+}
 
 function kindOf(w: WindowCandidate): DockTargetKind | null {
   if (!w.isVisible || w.pid === process.pid) return null
-  if (w.title.includes('副屏助手')) return null
+  if (
+    /^subscreenassistant\.exe$/i.test(w.executable) ||
+    /^副屏助手(\s*·\s*Subscreen Assistant)?$/i.test(w.title.trim())
+  ) {
+    return null
+  }
   let { x, y, width, height } = w.rectPx
   if (w.isMinimized) {
     const rect = win32.getWindowPlacement(w.hwnd)?.rcNormalPosition
@@ -68,6 +98,7 @@ function kindOf(w: WindowCandidate): DockTargetKind | null {
 }
 
 function priority(w: WindowCandidate): number {
+  if (w.kind === 'chat') return Number(/^gemini\.exe$/i.test(w.executable)) * 2 + Number(w.isVisible && !w.isMinimized)
   if (w.kind === 'pip') return Number(pipTitle.test(w.title)) * 2 + Number(w.isTopMost)
   if (w.kind === 'agent') return Number(/t3[\s-]*code/i.test(w.executable)) * 2 + Number(!w.isMinimized)
   return (
@@ -90,7 +121,12 @@ function sameRect(a: DipRect | PhysicalRect | null, b: DipRect | PhysicalRect): 
 
 export class DockManager {
   private snapshots = new Map<string, WindowSnapshot>()
-  private promotedPopups = new Map<string, number>() // hwnd -> pid for QQ/Agent child popups (image viewer, chat history, etc.)
+  private promotedPopups = new Map<string, { pid: number; group: PopupGroup; wasTopMost: boolean }>()
+  private disposed = false
+  private chatRevision = 0
+  private chatSuspendReasons = new Set<string>()
+  private chatSuspendedByHelper = false
+  private lastChatFrame: PhysicalRect | null = null
   private rightRevision = 0
   private secondaryRevision = 0
   private agentRevision = 0
@@ -110,6 +146,11 @@ export class DockManager {
     attachedWindow: null,
     secondaryQqWindow: null,
     agentWindow: null,
+    chatWindow: null,
+    chatSlotRectDip: null,
+    chatStatus: 'idle',
+    chatSuspendReasons: [],
+    chatWarning: null,
     hasSnapshot: false,
     slotRectDip: null,
     secondarySlotRectDip: null,
@@ -160,6 +201,7 @@ export class DockManager {
   setLayoutProfile(profile: LayoutProfile): void {
     const wasReplacing = this.replacePrimary
     this.profile = profile
+    if (profile.tier !== 'standard') this.setChatSuspended('layout-tier', true)
     if (this.state.agentWindow && wasReplacing !== this.replacePrimary) {
       // Invalidate the old move even if the renderer hasn't measured the new slot yet.
       ++this.agentRevision
@@ -170,6 +212,8 @@ export class DockManager {
     }
     // Display origin or DPI may have changed even with identical DIP dimensions.
     void this.realign()
+    // 恢复会自行定位，放在全局重排之后，避免重复移动。
+    if (profile.tier === 'standard') this.setChatSuspended('layout-tier', false)
   }
 
   private getWorkbenchHwnd(): string | null {
@@ -189,6 +233,7 @@ export class DockManager {
       lastMessage: null,
       lastError: issue?.action === 'detached' ? issue.message : null,
       ...patch,
+      chatSuspendReasons: [...this.chatSuspendReasons],
       overflowAction: issue?.action ?? 'none',
       sizeWarning: issue?.message ?? null,
       hasSnapshot: !!this.snapshots.size
@@ -198,7 +243,8 @@ export class DockManager {
   }
 
   private ensureFollowTimer(): void {
-    const active = Boolean(this.state.attachedWindow || this.state.secondaryQqWindow || this.state.agentWindow)
+    const active = !this.disposed && Boolean(this.state.attachedWindow || this.state.secondaryQqWindow ||
+      this.state.agentWindow || this.activeChat)
     if (active && !this.followTimer) {
       this.followTimer = setInterval(() => this.follow(), 200)
     } else if (!active && this.followTimer) {
@@ -207,30 +253,30 @@ export class DockManager {
     }
   }
 
-  private clearPromotedPopups(onlyExe?: string): void {
-    for (const [hwnd, pid] of Array.from(this.promotedPopups.entries())) {
-      if (win32.windowPid(hwnd) === pid) {
-        if (onlyExe) {
-          const w = win32.enumTopLevelWindows(false).find(c => c.hwnd === hwnd)
-          if (w && w.executable.toLowerCase() !== onlyExe.toLowerCase()) continue
-        }
-        win32.raiseWindow(hwnd, false)
-      }
+  private clearPromotedPopups(group?: PopupGroup, keep?: Set<string>): void {
+    for (const [hwnd, popup] of this.promotedPopups) {
+      if ((group && popup.group !== group) || keep?.has(hwnd)) continue
+      if (win32.windowPid(hwnd) === popup.pid) win32.raiseWindow(hwnd, popup.wasTopMost)
       this.promotedPopups.delete(hwnd)
     }
   }
 
   private collectAuxiliaryPopups(): string[] {
     const topMost = this.win.isAlwaysOnTop()
-    if (!topMost) return []
+    if (!topMost) {
+      this.clearPromotedPopups()
+      return []
+    }
     const qqDocked = (this.state.attachedKind === 'qq' ? this.state.attachedWindow : null) || this.state.secondaryQqWindow
     const agentDocked = this.state.agentWindow
-    if (!qqDocked && !agentDocked) return []
+    const chat = this.activeChat
+    if (!qqDocked && !agentDocked && !chat) return []
 
     const dockedHwnds = new Set<string>()
     if (this.state.attachedWindow) dockedHwnds.add(this.state.attachedWindow.hwnd)
     if (this.state.secondaryQqWindow) dockedHwnds.add(this.state.secondaryQqWindow.hwnd)
     if (agentDocked) dockedHwnds.add(agentDocked.hwnd)
+    if (this.state.chatWindow) dockedHwnds.add(this.state.chatWindow.hwnd)
 
     const livePopups: string[] = []
     const seen = new Set<string>()
@@ -238,29 +284,34 @@ export class DockManager {
       if (w.pid === process.pid || dockedHwnds.has(w.hwnd) || w.isMinimized) continue
       if (w.rectPx.width < 100 || w.rectPx.height < 80) continue
       const isQqPopup = Boolean(qqDocked && /^qq\.exe$/i.test(w.executable))
-      const isAgentPopup = Boolean(agentDocked && w.pid === agentDocked.pid)
-      if (!isQqPopup && !isAgentPopup) continue
+      const isChatPopup = chat && win32.getOwnerWindow(w.hwnd) === chat.hwnd
+      const isAgentPopup = agentDocked && w.pid === agentDocked.pid && w.pid !== this.state.chatWindow?.pid
+      const group = isChatPopup ? 'chat' : isQqPopup ? 'qq' : isAgentPopup ? 'agent' : null
+      if (!group) continue
       seen.add(w.hwnd)
       livePopups.push(w.hwnd)
-      if (!this.promotedPopups.has(w.hwnd)) {
-        this.promotedPopups.set(w.hwnd, w.pid)
-        if (!w.isTopMost) {
-          win32.raiseWindow(w.hwnd, true)
-        }
+      const previous = this.promotedPopups.get(w.hwnd)
+      if (previous && previous.pid !== w.pid) this.promotedPopups.delete(w.hwnd)
+      if (!w.isTopMost && win32.raiseWindow(w.hwnd, true)) {
+        this.promotedPopups.set(w.hwnd, { pid: w.pid, group, wasTopMost: w.isTopMost })
       }
     }
 
-    // Prune closed or hidden popups from tracking map
-    for (const hwnd of Array.from(this.promotedPopups.keys())) {
-      if (!seen.has(hwnd)) this.promotedPopups.delete(hwnd)
-    }
+    this.clearPromotedPopups(undefined, seen)
 
     return livePopups
   }
 
   discover(kind?: DockTargetKind): WindowCandidate[] {
     const result: WindowCandidate[] = []
-    for (const w of win32.enumTopLevelWindows(true)) {
+    const { attachedWindow, secondaryQqWindow, agentWindow, chatWindow } = this.state
+    for (const w of win32.enumTopLevelWindows(kind !== 'chat')) {
+      if (kind === 'chat') {
+        if (![attachedWindow, secondaryQqWindow, agentWindow].some(c => c?.hwnd === w.hwnd) &&
+          chatCandidate(w)) result.push({ ...w, kind })
+        continue
+      }
+      if (w.hwnd === chatWindow?.hwnd) continue
       const actual = kindOf(w)
       if (actual && (!kind || actual === kind)) result.push({ ...w, kind: actual })
     }
@@ -287,7 +338,9 @@ export class DockManager {
       executable: w.executable,
       placement,
       originalRectPx: w.rectPx,
-      wasTopMost: w.isTopMost
+      wasTopMost: w.isTopMost,
+      wasVisible: w.isVisible,
+      wasMinimized: w.isMinimized
     })
     if (!this.persist()) {
       this.snapshots.delete(w.hwnd)
@@ -303,7 +356,7 @@ export class DockManager {
       this.persist()
       return false
     }
-    const ok = win32.setWindowPlacement(hwnd, s.placement) && win32.raiseWindow(hwnd, s.wasTopMost)
+    const ok = this.applySnapshot(s)
     if (ok) {
       this.snapshots.delete(hwnd)
       this.persist()
@@ -311,6 +364,16 @@ export class DockManager {
     }
     if (minimizeFallback) return win32.minimizeWindow(hwnd)
     return false
+  }
+
+  private applySnapshot(s: WindowSnapshot): boolean {
+    const { hwnd } = s
+    const placed = win32.setWindowPlacement(hwnd, s.placement)
+    if (win32.windowPid(hwnd) !== s.pid) return false
+    const raised = win32.raiseWindow(hwnd, s.wasTopMost)
+    const minimized = !s.wasMinimized || win32.isMinimized(hwnd) || win32.minimizeWindow(hwnd)
+    const hidden = s.wasVisible !== false || win32.hideWindow(hwnd)
+    return placed && raised && minimized && hidden
   }
 
   private displaceRight(): void {
@@ -373,7 +436,7 @@ export class DockManager {
       const original = this.snapshots.get(w.hwnd)
       if (original) win32.raiseWindow(w.hwnd, original.wasTopMost)
       if (/^qq\.exe$/i.test(w.executable) && !this.state.secondaryQqWindow) {
-        this.clearPromotedPopups('qq.exe')
+        this.clearPromotedPopups('qq')
       }
       if (minimize && win32.minimizeWindow(w.hwnd)) {
         this.ensureFollowTimer()
@@ -394,7 +457,7 @@ export class DockManager {
       const original = this.snapshots.get(w.hwnd)
       if (original) win32.raiseWindow(w.hwnd, original.wasTopMost)
       if (this.state.attachedKind !== 'qq') {
-        this.clearPromotedPopups('qq.exe')
+        this.clearPromotedPopups('qq')
       }
       if (minimize && win32.minimizeWindow(w.hwnd)) {
         this.ensureFollowTimer()
@@ -406,6 +469,7 @@ export class DockManager {
   }
 
   private detachAgent(action: 'release' | 'collapse'): string {
+    this.clearPromotedPopups('agent')
     ++this.agentRevision
     delete this.overflow.agent
     this.lastAgentFrame = null
@@ -426,6 +490,7 @@ export class DockManager {
 
   private finishAgent(action: 'release' | 'collapse'): string {
     const message = this.detachAgent(action)
+    this.setChatSuspended('agent-overlay', false)
     if (this.resumeDisplacedRight()) {
       void this.realignRight()
       void this.realignSecondary()
@@ -588,6 +653,170 @@ export class DockManager {
     return this.update({ lastMessage: this.finishAgent('collapse') })
   }
 
+  async launchGemini(): Promise<{ ok: boolean; error?: string }> {
+    const local = process.env.LOCALAPPDATA
+    const path = local && join(local, 'Google', 'Gemini', 'Gemini.exe')
+    if (!path || !existsSync(path)) return { ok: false, error: '未找到 Gemini 桌面版，请先安装或手动启动' }
+    try {
+      if (!await shell.openPath(path)) return { ok: true }
+    } catch { /* 不向界面暴露本机安装路径 */ }
+    return { ok: false, error: '启动 Gemini 失败，请尝试手动启动' }
+  }
+
+  private get chatSlot(): DipRect | null {
+    const slot = this.state.chatSlotRectDip
+    return slot && slot.width >= 260 && slot.height >= 240 ? slot : null
+  }
+
+  private get activeChat(): WindowCandidate | null {
+    return !this.disposed && !this.chatSuspendReasons.size && !this.chatSuspendedByHelper && this.chatSlot
+      ? this.state.chatWindow : null
+  }
+
+  updateChatSlotRect(rect: DipRect | null): void {
+    if (rect !== null && (rect?.kind !== 'dip' ||
+      ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) ||
+      rect.width < 0 || rect.height < 0 || rect.x < 0 || rect.y < 0 ||
+      rect.x + rect.width > 32768 || rect.y + rect.height > 32768)) return
+    if (rect ? sameRect(this.state.chatSlotRectDip, rect) : !this.state.chatSlotRectDip) return
+    this.state = { ...this.state, chatSlotRectDip: rect }
+    // 切换布局时 DOM 可能先卸载，再报告新区域。等待有效尺寸后再恢复。
+    const wait = !!this.state.chatWindow && !this.chatSlot
+    if (this.chatSuspendReasons.has('chat-slot') !== wait) {
+      this.setChatSuspended('chat-slot', wait)
+      return
+    }
+    this.update({})
+    if (this.activeChat) void this.realignChat()
+  }
+
+  setChatSuspended(reason: string, suspended: boolean): DockState {
+    if (this.disposed || typeof reason !== 'string' || !reason.trim() || typeof suspended !== 'boolean' ||
+      this.chatSuspendReasons.has(reason) === suspended) return this.state
+    if (suspended) this.chatSuspendReasons.add(reason)
+    else this.chatSuspendReasons.delete(reason)
+    const w = this.state.chatWindow
+    if (this.chatSuspendReasons.size) {
+      ++this.chatRevision
+      this.lastChatFrame = null
+      this.clearPromotedPopups('chat')
+      if (w && !this.chatSuspendedByHelper) {
+        if (!this.chatVisible(w)) return this.forgetChat(w)
+        this.chatSuspendedByHelper = win32.minimizeWindow(w.hwnd)
+        if (!this.chatSuspendedByHelper) return this.restoreChat('error', '无法暂停桌面对话，已取消吸附')
+      }
+      this.ensureFollowTimer()
+      return this.update({ chatStatus: 'suspended', chatWarning: null })
+    }
+    if (!w) return this.update({ chatStatus: 'idle', chatWarning: null })
+    if (!this.chatSuspendedByHelper || !this.chatSlot) return this.update({})
+    if (win32.windowPid(w.hwnd) !== w.pid) return this.forgetChat(w)
+    this.chatSuspendedByHelper = false
+    this.update({ chatStatus: 'attaching', chatWarning: null })
+    void this.realignChat(true)
+    return this.state
+  }
+
+  private chatVisible(w: WindowCandidate): boolean {
+    return win32.windowPid(w.hwnd) === w.pid && win32.isVisible(w.hwnd) && !win32.isMinimized(w.hwnd)
+  }
+
+  private detachChat(): void {
+    ++this.chatRevision
+    this.lastChatFrame = null
+    this.chatSuspendedByHelper = false
+    this.chatSuspendReasons.delete('chat-slot')
+    this.clearPromotedPopups('chat')
+    this.state = { ...this.state, chatWindow: null, chatStatus: 'idle', chatWarning: null }
+    this.ensureFollowTimer()
+  }
+
+  // 用户手动收起或关闭时只撤销置顶，避免退出助手时再次唤醒窗口。
+  private forgetChat(w: WindowCandidate): DockState {
+    this.detachChat()
+    const original = this.snapshots.get(w.hwnd)
+    if (original && win32.windowPid(w.hwnd) === w.pid) win32.raiseWindow(w.hwnd, original.wasTopMost)
+    this.snapshots.delete(w.hwnd)
+    this.persist()
+    return this.update({})
+  }
+
+  private restoreChat(chatStatus: DockState['chatStatus'], chatWarning: string | null): DockState {
+    const w = this.state.chatWindow
+    this.detachChat()
+    if (w && !this.restoreSingleWindow(w.hwnd) && win32.windowPid(w.hwnd) === w.pid) {
+      win32.minimizeWindow(w.hwnd)
+      chatWarning = (chatWarning ?? '') + ' 恢复原位失败，请检查权限后重试恢复快照'
+      if (chatStatus === 'idle') chatStatus = 'error'
+    }
+    return this.update({ chatStatus, chatWarning })
+  }
+
+  releaseChat(): DockState {
+    return this.restoreChat('idle', null)
+  }
+
+  async attachChat(hwnd?: string): Promise<DockResult> {
+    const fail = (error: string, status: DockState['chatStatus'] = 'error'): DockResult => ({
+      ok: false, error,
+      state: this.update({ chatStatus: this.activeChat ? this.state.chatStatus : status, chatWarning: error })
+    })
+    if (this.disposed || this.chatSuspendReasons.size || this.win.isDestroyed() ||
+      this.win.isMinimized() || !this.win.isVisible()) {
+      return fail('桌面对话已暂停，请先恢复工作台、标准布局并收起 Agent', 'suspended')
+    }
+    if (!this.chatSlot) return fail(chatSizeWarning, 'incompatible')
+    const w = this.discover('chat').find(c => hwnd === undefined || c.hwnd === hwnd)
+    if (!w || win32.windowPid(w.hwnd) !== w.pid) return fail('未找到可吸附的桌面对话主窗口，请先启动 Gemini 等应用')
+    if (this.state.chatWindow && this.state.chatWindow.hwnd !== w.hwnd) this.releaseChat()
+    if (!this.saveSnapshot(w)) return fail('无法保存桌面对话窗口快照，已取消吸附')
+    this.update({ chatWindow: w, chatStatus: 'attaching', chatWarning: null })
+    await this.realignChat(true)
+    if (this.state.chatWindow?.hwnd !== w.hwnd || this.state.chatStatus !== 'attached') {
+      return { ok: false, state: this.state, error: this.state.chatWarning ?? '桌面对话吸附已中断' }
+    }
+    return { ok: true, state: this.state }
+  }
+
+  private async realignChat(wake = false): Promise<void> {
+    const w = this.activeChat
+    const slot = this.chatSlot
+    if (!w || !slot || this.win.isDestroyed() || this.win.isMinimized() || !this.win.isVisible()) return
+    const revision = ++this.chatRevision
+    this.lastChatFrame = null
+    if (wake && win32.windowPid(w.hwnd) === w.pid && !this.chatVisible(w)) {
+      if (!win32.showWindowNoActivate(w.hwnd)) {
+        this.restoreChat('error', '无法唤醒桌面对话窗口，请先手动打开')
+        return
+      }
+    }
+    const valid = () => revision === this.chatRevision && this.chatVisible(w)
+    if (!valid()) {
+      this.forgetChat(w)
+      return
+    }
+    const target = dipSlotToPhysicalRect(this.win, slot)
+    const topMost = this.win.isAlwaysOnTop() || !!this.snapshots.get(w.hwnd)?.wasTopMost
+    const frame = await win32.moveWindowPhysical(w.hwnd, target, { noActivate: true, topMost, valid })
+    if (revision !== this.chatRevision) return
+    if (!valid()) {
+      this.forgetChat(w)
+      return
+    }
+    if (!frame || !fitsChatSlot(frame, target)) {
+      if (frame) this.restoreChat('incompatible', chatSizeWarning)
+      else this.restoreChat('error', '桌面对话窗口无法移动，请检查窗口权限')
+      return
+    }
+    this.lastChatFrame = frame
+    this.update({
+      chatWindow: { ...w, isVisible: true, isMinimized: false, rectPx: win32.getWindowRect(w.hwnd) ?? frame },
+      chatStatus: 'attached', chatWarning: null
+    })
+    this.ensureFollowTimer()
+    this.raise()
+  }
+
   setAutoSnapQq(enabled: boolean): DockState {
     const next = Boolean(enabled)
     if (next) this.userReleasedQq = false
@@ -602,7 +831,7 @@ export class DockManager {
   }
 
   private async tryAutoSnapQq(): Promise<void> {
-    if (!this.state.autoSnapQq || this.userReleasedQq) return
+    if (this.disposed || !this.state.autoSnapQq || this.userReleasedQq) return
     if (this.agentOccupiesPrimary) return
     if (this.state.mode !== 'qq' || this.state.attachedWindow || !this.state.slotRectDip) return
     const candidate = this.discover('qq').find(w => w.hwnd !== this.state.secondaryQqWindow?.hwnd)
@@ -611,7 +840,7 @@ export class DockManager {
   }
 
   private async tryAutoSnapSecondaryQq(): Promise<void> {
-    if (!this.state.autoSnapQq || this.userReleasedQq) return
+    if (this.disposed || !this.state.autoSnapQq || this.userReleasedQq) return
     if (this.agentOccupiesPrimary) return
     if (
       this.state.mode !== 'qq' ||
@@ -722,6 +951,7 @@ export class DockManager {
   }
 
   raise(): void {
+    if (this.disposed || this.win.isDestroyed()) return
     const activeHwnds: string[] = []
     const popups = this.collectAuxiliaryPopups()
     for (const p of popups) activeHwnds.push(p)
@@ -740,6 +970,8 @@ export class DockManager {
     ) {
       activeHwnds.push(this.state.secondaryQqWindow.hwnd)
     }
+    const chat = this.activeChat
+    if (chat && this.chatVisible(chat)) activeHwnds.push(chat.hwnd)
     if (!activeHwnds.length) return
     const topMost = this.win.isAlwaysOnTop()
     const wbHwnd = this.getWorkbenchHwnd()
@@ -754,6 +986,15 @@ export class DockManager {
     if (this.win.isDestroyed() || this.win.isMinimized() || !this.win.isVisible()) return
     const wbHwnd = this.getWorkbenchHwnd()
     let needsRaise = false
+    const chat = this.activeChat
+    if (chat) {
+      if (!this.chatVisible(chat)) this.forgetChat(chat)
+      else if (this.lastChatFrame) {
+        if (wbHwnd && !win32.isWindowAbove(chat.hwnd, wbHwnd)) needsRaise = true
+        const frame = win32.getExtendedFrameBounds(chat.hwnd) ?? win32.getWindowRect(chat.hwnd)
+        if (frame && !sameRect(this.lastChatFrame, frame)) void this.realignChat()
+      }
+    }
 
     // Promote newly opened QQ / Agent auxiliary popups (image viewer, chat history, dialogs)
     // so they appear cleanly above the TopMost workbench.
@@ -808,7 +1049,7 @@ export class DockManager {
   }
 
   async realign(): Promise<void> {
-    await Promise.all([this.realignRight(), this.realignSecondary(), this.realignAgent()])
+    await Promise.all([this.realignRight(), this.realignSecondary(), this.realignAgent(), this.realignChat()])
   }
 
   private resetOverflowForAttach(slot: Slot): void {
@@ -821,7 +1062,7 @@ export class DockManager {
     }
   }
 
-  private checkOverflow(slot: Slot, w: WindowCandidate, frame: PhysicalRect, target: PhysicalRect): boolean {
+  private checkOverflow(slot: Exclude<Slot, 'chat'>, w: WindowCandidate, frame: PhysicalRect, target: PhysicalRect): boolean {
     const extraW = frame.width - target.width
     const extraH = frame.height - target.height
     if (extraW <= 16 && extraH <= 16) {
@@ -849,6 +1090,7 @@ export class DockManager {
       message += '，未能恢复原位，请检查窗口状态及权限'
     }
     this.overflow[slot] = { action: 'detached', message }
+    if (slot === 'agent') this.setChatSuspended('agent-overlay', false)
     if (slot === 'agent' && this.resumeDisplacedRight()) {
       void this.realignRight()
       void this.realignSecondary()
@@ -1018,6 +1260,7 @@ export class DockManager {
       error
     })
     if (!this.agentSlot) return fail('等待界面报告 AI Agent 展开区域大小，请稍后再试')
+    if (hwnd === this.state.chatWindow?.hwnd) return fail('该窗口已用于桌面对话吸附')
     if (
       this.state.attachedWindow?.hwnd === hwnd ||
       this.state.secondaryQqWindow?.hwnd === hwnd ||
@@ -1031,6 +1274,7 @@ export class DockManager {
       .find(c => c.hwnd === hwnd && c.pid !== process.pid)
     if (!w || win32.windowPid(w.hwnd) !== w.pid) return fail('未找到目标 AI Agent 窗口')
     if (!this.saveSnapshot(w)) return fail('无法保存 Agent 窗口恢复快照')
+    this.setChatSuspended('agent-overlay', true)
     if (this.state.agentWindow && this.state.agentWindow.hwnd !== w.hwnd) {
       this.detachAgent('collapse')
     }
@@ -1048,8 +1292,16 @@ export class DockManager {
     return { ok: true, state: this.state, warning: this.overflow.agent?.message }
   }
 
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.restore()
+  }
+
   restore(): DockState {
     this.clearPromotedPopups()
+    this.detachChat()
+    this.chatSuspendReasons.delete('agent-overlay')
     this.displacedRight = null
     this.displacedSecondaryQq = null
     this.detachRight(false)
@@ -1067,9 +1319,7 @@ export class DockManager {
         continue
       }
       if (!w || w.pid !== s.pid || w.executable !== s.executable) continue
-      if (!win32.setWindowPlacement(hwnd, s.placement) || !win32.raiseWindow(hwnd, s.wasTopMost)) {
-        continue
-      }
+      if (!this.applySnapshot(s)) continue
       this.snapshots.delete(hwnd)
       ++restored
     }

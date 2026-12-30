@@ -1,6 +1,6 @@
 {
   "name": "subscreen-assistant",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "10.5寸 4K 副屏中控助手（AI Agent 监控 / Win32 QQ与画中画吸附 / Home Assistant 智能家居）",
   "main": "./out/main/index.js",

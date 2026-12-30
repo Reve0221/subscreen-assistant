@@ -7,11 +7,13 @@ import { IPC, type AssistantApi, type ShellState } from '../shared/contracts'
 import { clampUiScale, recommendUiScale, resolveLayoutProfile } from '../shared/layout'
 import { AgentService } from './agents/agent-service'
 import { LauncherService } from './apps/launcher-service'
+import { ChatService } from './chat/chat-service'
 import { DisplayService } from './display/display-service'
 import { HomeService } from './home/home-service'
 import { MetricsService } from './metrics/metrics-service'
 import { SettingsService } from './settings/settings-service'
 import { DockManager } from './windows/dock-manager'
+import { QqIslandOverlay } from './windows/qq-island'
 import { sendMediaKey } from './windows/win32'
 
 const rendererFile = join(__dirname, '../renderer/index.html')
@@ -27,6 +29,25 @@ function webUrl(value: string): boolean {
   } catch { return false }
 }
 
+const chatSites = [
+  'deepseek.com', 'moonshot.cn', 'kimi.com', 'doubao.com', 'qwen.ai', 'tongyi.aliyun.com',
+  'gemini.google.com', 'chatgpt.com', 'claude.ai', 'copilot.microsoft.com'
+]
+const loginSites = [
+  'accounts.google.com', 'login.microsoftonline.com', 'login.live.com', 'appleid.apple.com',
+  'open.weixin.qq.com', 'open.wechat.com', 'graph.qq.com', 'passport.alibaba.com',
+  'passport.aliyun.com', 'account.aliyun.com', 'auth.openai.com', 'auth0.openai.com',
+  'passport.douyin.com', 'passport.bytedance.com'
+]
+
+function chatWebUrl(value: string): boolean {
+  if (!webUrl(value)) return false
+  const url = new URL(value)
+  return url.protocol === 'https:' && !url.port &&
+    (chatSites.some(host => url.hostname === host || url.hostname.endsWith('.' + host)) ||
+      loginSites.includes(url.hostname))
+}
+
 function secureContents(win: BrowserWindow): void {
   const contents = win.webContents
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -39,16 +60,27 @@ function secureContents(win: BrowserWindow): void {
   contents.on('before-input-event', (event, input) => {
     if (input.control && ['+', '=', '-', '0'].includes(input.key)) event.preventDefault()
   })
-  const partition = 'persist:video-guide'
-  const videoSession = session.fromPartition(partition)
+  const videoPartition = 'persist:video-guide'
+  const chatPartition = 'persist:ai-chat'
+  const videoSession = session.fromPartition(videoPartition)
+  const chatSession = session.fromPartition(chatPartition)
+  chatSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+  chatSession.setPermissionCheckHandler(() => false)
+  chatSession.setDevicePermissionHandler(() => false)
   videoSession.setPermissionRequestHandler((_contents, permission, callback) => {
     callback(permission === 'fullscreen')
   })
   videoSession.setPermissionCheckHandler((_contents, permission) => permission === 'fullscreen')
   contents.on('will-attach-webview', (event, preferences, params) => {
-    if (!webUrl(params.src) || params.partition !== partition) return event.preventDefault()
+    const isChat = params.partition === chatPartition
+    if (!isChat && params.partition !== videoPartition) return event.preventDefault()
+    if (!(isChat ? chatWebUrl : webUrl)(params.src)) return event.preventDefault()
+    if (isChat && (preferences.preload || preferences.nodeIntegration || preferences.webviewTag ||
+      preferences.nodeIntegrationInWorker || preferences.nodeIntegrationInSubFrames ||
+      params.preload || params.nodeintegration || params.webpreferences)) return event.preventDefault()
     delete preferences.preload
     Object.assign(preferences, {
+      partition: params.partition,
       contextIsolation: true, sandbox: true, nodeIntegration: false, nodeIntegrationInWorker: false,
       nodeIntegrationInSubFrames: false, webviewTag: false, webSecurity: true,
       allowRunningInsecureContent: false, disableHtmlFullscreenWindowResize: true
@@ -56,8 +88,10 @@ function secureContents(win: BrowserWindow): void {
   })
   contents.on('did-attach-webview', (_event, guest) => {
     guest.setWindowOpenHandler(() => ({ action: 'deny' }))
-    guest.on('will-navigate', (event, url) => { if (!webUrl(url)) event.preventDefault() })
-    guest.on('will-redirect', (event, url) => { if (!webUrl(url)) event.preventDefault() })
+    const allowed = guest.session === chatSession ? chatWebUrl : webUrl
+    guest.on('will-attach-webview', event => event.preventDefault())
+    guest.on('will-navigate', (event, url) => { if (!allowed(url)) event.preventDefault() })
+    guest.on('will-redirect', (event, url) => { if (!allowed(url)) event.preventDefault() })
   })
 }
 
@@ -76,12 +110,13 @@ function trayIcon(): Electron.NativeImage {
 
 type Push =
   | typeof IPC.SHELL_STATE_CHANGED | typeof IPC.DOCK_STATE_CHANGED
+  | typeof IPC.CHAT_STATE_CHANGED | typeof IPC.CHAT_STREAM_EVENT
   | typeof IPC.METRICS_UPDATE | typeof IPC.AGENTS_UPDATE | typeof IPC.HOME_STATE_CHANGED
 type Request = Exclude<(typeof IPC)[keyof typeof IPC], Push>
 type Invoke<F> = F extends (...args: infer P) => Promise<infer R> ? (...args: P) => R | Promise<R> : never
 type Handlers = {
   [K in keyof AssistantApi]: {
-    [M in keyof AssistantApi[K] as M extends 'onUpdate' | 'onStateChanged' ? never : M]: Invoke<AssistantApi[K][M]>
+    [M in keyof AssistantApi[K] as M extends 'onUpdate' | 'onStateChanged' | 'onStreamEvent' ? never : M]: Invoke<AssistantApi[K][M]>
   }
 }
 
@@ -103,7 +138,15 @@ function start(): void {
   }
   const settingsStore = new SettingsService()
   const initialPrefs = settingsStore.get()
-  const dock = new DockManager(win, state => send(IPC.DOCK_STATE_CHANGED, state))
+  let qqIsland: QqIslandOverlay | undefined
+  const dock = new DockManager(win, state => {
+    send(IPC.DOCK_STATE_CHANGED, state)
+    qqIsland?.updateState(state, settings.uiScale, settings.touchLocked)
+  })
+  const chat = new ChatService(
+    state => send(IPC.CHAT_STATE_CHANGED, state),
+    event => send(IPC.CHAT_STREAM_EVENT, event)
+  )
   function syncLayout() {
     const { width, height } = display.bounds
     const { layoutOverride } = settingsStore.get().dock
@@ -127,6 +170,17 @@ function start(): void {
       ? recommendUiScale(layout.viewportDip.width, layout.viewportDip.height)
       : clampUiScale(initialPrefs.dock.uiScale)
   }
+  qqIsland = new QqIslandOverlay(win, {
+    setDualMode: enabled => dock.setQqDualMode(enabled),
+    setDualSplit: split => dock.setQqDualSplit(split),
+    swapSlots: () => dock.swapQqSlots(),
+    showQq: () => { dock.showQq() },
+    attachPrimary: () => { void dock.attach('qq') },
+    releasePrimary: () => dock.release(),
+    attachSecondary: () => { void dock.attachSecondaryQq() },
+    releaseSecondary: () => dock.releaseSecondaryQq(),
+    restore: () => dock.restore()
+  })
   const syncScale = () => {
     const cur = settingsStore.get().dock
     settings.autoUiScale = cur.autoUiScale
@@ -140,6 +194,7 @@ function start(): void {
   const changed = () => {
     const state = getShell()
     send(IPC.SHELL_STATE_CHANGED, state)
+    qqIsland?.updateState(dock.getState(), state.uiScale, state.touchLocked)
     return state
   }
   function updateTray(): void {
@@ -182,7 +237,11 @@ function start(): void {
         return changed()
       },
       setDimmed(value) { settings.dimmed = value === true; return changed() },
-      setTouchLocked(value) { settings.touchLocked = value === true; return changed() },
+      setTouchLocked(value) {
+        settings.touchLocked = value === true
+        dock.setChatSuspended('touch-locked', settings.touchLocked)
+        return changed()
+      },
       setUiScale(scale) {
         const nextScale = clampUiScale(scale)
         const cur = settingsStore.get()
@@ -215,17 +274,42 @@ function start(): void {
       updateSlotRect: rect => dock.updateSlotRect(rect),
       updateSecondarySlotRect: rect => dock.updateSecondarySlotRect(rect),
       updateAgentSlotRect: rect => dock.updateAgentSlotRect(rect),
+      updateChatSlotRect: rect => dock.updateChatSlotRect(rect),
       discover: kind => dock.discover(kind),
       attach: (kind, hwnd) => dock.attach(kind, hwnd),
       attachSecondaryQq: hwnd => dock.attachSecondaryQq(hwnd),
       attachAgent: hwnd => dock.attachAgent(hwnd),
+      attachChat: hwnd => dock.attachChat(hwnd),
       release: () => dock.release(),
       releaseSecondaryQq: () => dock.releaseSecondaryQq(),
       swapQqSlots: () => dock.swapQqSlots(),
       showQq: hwnd => dock.showQq(hwnd),
       releaseAgent: () => dock.releaseAgent(),
       collapseAgent: () => dock.collapseAgent(),
+      releaseChat: () => dock.releaseChat(),
+      setChatSuspended: (reason, suspended) => {
+        // 渲染层不能撤销主进程管理的暂停条件。
+        if (['agent-overlay', 'layout-tier', 'chat-slot', 'touch-locked', 'workbench-hidden', 'workbench-minimized'].includes(reason)) {
+          return dock.getState()
+        }
+        return dock.setChatSuspended(reason, suspended)
+      },
+      launchGemini: () => dock.launchGemini(),
       restore: () => dock.restore()
+    },
+    chat: {
+      getState: () => chat.getState(),
+      setMode: mode => chat.setMode(mode),
+      setActiveProfile: id => chat.setActiveProfile(id),
+      setActiveWeb: id => chat.setActiveWeb(id),
+      saveProfile: profile => chat.saveProfile(profile),
+      deleteProfile: id => chat.deleteProfile(id),
+      setKey: (id, key) => chat.setKey(id, key),
+      clearKey: id => chat.clearKey(id),
+      testConnection: id => chat.testConnection(id),
+      send: request => chat.send(request),
+      cancel: id => chat.cancel(id),
+      openExternal: url => chat.openExternal(url)
     },
     metrics: { getLatest: () => metrics.getLatest() },
     agents: {
@@ -303,17 +387,34 @@ function start(): void {
     [IPC.DOCK_UPDATE_SLOT_RECT]: handlers.dock.updateSlotRect,
     [IPC.DOCK_UPDATE_SECONDARY_SLOT_RECT]: handlers.dock.updateSecondarySlotRect,
     [IPC.DOCK_UPDATE_AGENT_SLOT_RECT]: handlers.dock.updateAgentSlotRect,
+    [IPC.DOCK_UPDATE_CHAT_SLOT_RECT]: handlers.dock.updateChatSlotRect,
     [IPC.DOCK_DISCOVER]: handlers.dock.discover,
     [IPC.DOCK_ATTACH]: handlers.dock.attach,
     [IPC.DOCK_ATTACH_SECONDARY_QQ]: handlers.dock.attachSecondaryQq,
     [IPC.DOCK_ATTACH_AGENT]: handlers.dock.attachAgent,
+    [IPC.DOCK_ATTACH_CHAT]: handlers.dock.attachChat,
     [IPC.DOCK_RELEASE]: handlers.dock.release,
     [IPC.DOCK_RELEASE_SECONDARY_QQ]: handlers.dock.releaseSecondaryQq,
     [IPC.DOCK_SWAP_QQ_SLOTS]: handlers.dock.swapQqSlots,
     [IPC.DOCK_SHOW_QQ]: handlers.dock.showQq,
     [IPC.DOCK_RELEASE_AGENT]: handlers.dock.releaseAgent,
     [IPC.DOCK_COLLAPSE_AGENT]: handlers.dock.collapseAgent,
+    [IPC.DOCK_RELEASE_CHAT]: handlers.dock.releaseChat,
+    [IPC.DOCK_SET_CHAT_SUSPENDED]: handlers.dock.setChatSuspended,
+    [IPC.DOCK_LAUNCH_GEMINI]: handlers.dock.launchGemini,
     [IPC.DOCK_RESTORE]: handlers.dock.restore,
+    [IPC.CHAT_GET_STATE]: handlers.chat.getState,
+    [IPC.CHAT_SET_MODE]: handlers.chat.setMode,
+    [IPC.CHAT_SET_ACTIVE_PROFILE]: handlers.chat.setActiveProfile,
+    [IPC.CHAT_SET_ACTIVE_WEB]: handlers.chat.setActiveWeb,
+    [IPC.CHAT_SAVE_PROFILE]: handlers.chat.saveProfile,
+    [IPC.CHAT_DELETE_PROFILE]: handlers.chat.deleteProfile,
+    [IPC.CHAT_SET_KEY]: handlers.chat.setKey,
+    [IPC.CHAT_CLEAR_KEY]: handlers.chat.clearKey,
+    [IPC.CHAT_TEST_CONNECTION]: handlers.chat.testConnection,
+    [IPC.CHAT_SEND]: handlers.chat.send,
+    [IPC.CHAT_CANCEL]: handlers.chat.cancel,
+    [IPC.CHAT_OPEN_EXTERNAL]: handlers.chat.openExternal,
     [IPC.METRICS_GET_LATEST]: handlers.metrics.getLatest,
     [IPC.AGENTS_LIST]: handlers.agents.list,
     [IPC.AGENTS_FOCUS]: handlers.agents.focus,
@@ -361,8 +462,16 @@ function start(): void {
     setTimeout(() => dock.raise(), 40)
   }
   win.on('focus', keepDockedOnTop)
-  win.on('show', keepDockedOnTop)
-  win.on('restore', () => { void dock.realign() })
+  win.on('hide', () => dock.setChatSuspended('workbench-hidden', true))
+  win.on('minimize', () => dock.setChatSuspended('workbench-minimized', true))
+  win.on('show', () => {
+    dock.setChatSuspended('workbench-hidden', false)
+    keepDockedOnTop()
+  })
+  win.on('restore', () => {
+    void dock.realign()
+    dock.setChatSuspended('workbench-minimized', false)
+  })
   win.on('moved', () => { void dock.realign() })
   if (process.platform === 'win32') {
     // Re-stack docked window immediately even on repeat clicks when workbench is already focused.
@@ -386,7 +495,9 @@ function start(): void {
     screen.off('display-removed', fit)
     screen.off('display-metrics-changed', fit)
     globalShortcut.unregisterAll()
-    dock.restore()
+    chat.dispose()
+    qqIsland?.dispose()
+    dock.dispose()
     metrics.stop()
     agents.stop()
     home.stop()
@@ -394,7 +505,7 @@ function start(): void {
   }
   app.on('before-quit', cleanup)
   win.on('close', cleanup)
-  win.on('closed', () => { main = undefined })
+  win.on('closed', () => { cleanup(); main = undefined })
   metrics.start()
   agents.start({
     webhookEnabled: initialPrefs.agent.webhookEnabled,

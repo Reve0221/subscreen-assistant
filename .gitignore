@@ -16,3 +16,5 @@ quick-apps.json
 agent-apps.json
 home-tiles.json
 dock-snapshot.json
+chat-config.json
+chat-secrets.json

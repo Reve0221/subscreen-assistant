@@ -101,7 +101,7 @@ export function resolveLayoutProfile(
         isShortHeight: true,
         agentExpandMode: 'replace-primary-slot',
         minTouchDip: 44,
-        minPrimarySlotWidthDip: 640,
+        minPrimarySlotWidthDip: 560,
         sharedMaxRows: 2,
         defaultHaRows: 1,
         defaultAppRows: 1,

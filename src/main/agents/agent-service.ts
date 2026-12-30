@@ -88,7 +88,12 @@ export class AgentService {
     this.processes = []
     for (const w of enumTopLevelWindows(true)) {
       if (w.pid === process.pid || !w.title) continue
-      if (w.title.includes('副屏助手')) continue
+      if (
+        /^subscreenassistant\.exe$/i.test(w.executable) ||
+        /^副屏助手(\s*·\s*Subscreen Assistant)?$/i.test(w.title.trim())
+      ) {
+        continue
+      }
       const provider = providerOf(w.executable) ?? providerOf(w.title)
       if (!provider) continue
       const { project, title } = parseProjectAndTitle(w.title, provider)

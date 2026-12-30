@@ -357,7 +357,7 @@ export const SharedControlDeck: React.FC<SharedControlDeckProps> = ({
         className="shared-section"
         style={{
           flex: haEmpty && !appsEmpty ? '0 0 auto' : '0 1 auto',
-          minHeight: haEmpty ? u(84) : u(96)
+          minHeight: haEmpty ? u(66) : u(74)
         }}
       >
         <div className="panel-header">
@@ -382,8 +382,8 @@ export const SharedControlDeck: React.FC<SharedControlDeckProps> = ({
           className="adaptive-grid half-tiles"
           style={{
             gridTemplateRows: haEmpty
-              ? `minmax(${u(52)}, ${u(60)})`
-              : `repeat(${Math.max(1, Math.ceil(sortedTiles.length / 2))}, ${u(116)})`
+              ? `minmax(${u(44)}, ${u(50)})`
+              : `repeat(${Math.max(1, Math.ceil(sortedTiles.length / 2))}, ${u(56)})`
           }}
         >
           {haEmpty ? (
@@ -429,7 +429,7 @@ export const SharedControlDeck: React.FC<SharedControlDeckProps> = ({
         className="shared-section"
         style={{
           flex: appsEmpty && !haEmpty ? '0 0 auto' : '0 1 auto',
-          minHeight: appsEmpty ? u(84) : u(96)
+          minHeight: appsEmpty ? u(66) : u(74)
         }}
       >
         <div className="panel-header">
@@ -454,8 +454,8 @@ export const SharedControlDeck: React.FC<SharedControlDeckProps> = ({
           className="adaptive-grid half-tiles"
           style={{
             gridTemplateRows: appsEmpty
-              ? `minmax(${u(52)}, ${u(60)})`
-              : `repeat(${Math.max(1, Math.ceil(sortedApps.length / 2))}, ${u(116)})`
+              ? `minmax(${u(44)}, ${u(50)})`
+              : `repeat(${Math.max(1, Math.ceil(sortedApps.length / 2))}, ${u(56)})`
           }}
         >
           {appsEmpty ? (

@@ -1,8 +1,13 @@
 import React, { useEffect, useState } from 'react'
-import { Check, KeyRound, Monitor, Power, RefreshCw, Shield, Sliders, Trash2, X } from 'lucide-react'
+import { Bot, Check, Globe, KeyRound, Magnet, Maximize2, Minimize2, Monitor, Plus, Power, RefreshCw, Rocket, Shield, Sliders, Trash2, Unlock, X } from 'lucide-react'
 import type {
   AppPreferences,
+  ChatMode,
+  ChatProfileInput,
+  ChatProvider,
+  ChatStateSnapshot,
   DisplayFitMode,
+  DockState,
   HomeStateSnapshot,
   LayoutOverride,
   ShellState,
@@ -13,8 +18,11 @@ import { u } from '../../styles/scale'
 
 interface SettingsDrawerProps {
   shell: ShellState
+  dock: DockState
   liveUiScale: number
   homeState: HomeStateSnapshot
+  chatState: ChatStateSnapshot
+  chatExpanded: boolean
   preferences: AppPreferences
   onClose: () => void
   onSavePreferences: (prefs: AppPreferences) => Promise<void>
@@ -24,6 +32,16 @@ interface SettingsDrawerProps {
   onConfigureHa: (url: string, token?: string) => Promise<void>
   onClearHaToken: () => Promise<void>
   onSwitchProvider: (provider: SmartHomeProviderId) => Promise<void>
+  onSetChatMode: (mode: ChatMode) => Promise<void>
+  onToggleChatExpanded: () => void
+  onQuickDockGemini: () => void
+  onReleaseChat: () => void
+  onLaunchGemini: () => void
+  onSaveChatProfile: (profile: ChatProfileInput) => Promise<void>
+  onDeleteChatProfile: (profileId: string) => Promise<void>
+  onSetChatKey: (profileId: string, apiKey: string) => Promise<boolean>
+  onClearChatKey: (profileId: string) => Promise<void>
+  onTestChatConnection: (profileId: string) => Promise<{ ok: boolean; message?: string; error?: string }>
   onSetDisplay: (displayId: number) => void
   onSetFitMode: (mode: DisplayFitMode) => void
   onRestoreAll: () => void
@@ -32,8 +50,11 @@ interface SettingsDrawerProps {
 
 export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   shell,
+  dock,
   liveUiScale,
   homeState,
+  chatState,
+  chatExpanded,
   preferences,
   onClose,
   onSavePreferences,
@@ -43,6 +64,16 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   onConfigureHa,
   onClearHaToken,
   onSwitchProvider,
+  onSetChatMode,
+  onToggleChatExpanded,
+  onQuickDockGemini,
+  onReleaseChat,
+  onLaunchGemini,
+  onSaveChatProfile,
+  onDeleteChatProfile,
+  onSetChatKey,
+  onClearChatKey,
+  onTestChatConnection,
   onSetDisplay,
   onSetFitMode,
   onRestoreAll,
@@ -53,6 +84,112 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const [haToken, setHaToken] = useState('')
   const [saving, setSaving] = useState(false)
   const [confirmQuit, setConfirmQuit] = useState(false)
+
+  // Daily AI Chat Profile Editor state
+  const [selectedChatId, setSelectedChatId] = useState<string>(
+    chatState.activeProfileId || chatState.profiles[0]?.id || ''
+  )
+  const [chatName, setChatName] = useState('')
+  const [chatProvider, setChatProvider] = useState<ChatProvider>('gemini')
+  const [chatBaseUrl, setChatBaseUrl] = useState('https://generativelanguage.googleapis.com')
+  const [chatModel, setChatModel] = useState('gemini-2.5-flash')
+  const [chatSystemPrompt, setChatSystemPrompt] = useState('')
+  const [chatKeyInput, setChatKeyInput] = useState('')
+  const [chatTestMsg, setChatTestMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [chatBusy, setChatBusy] = useState(false)
+
+  const selectedChatProfile =
+    chatState.profiles.find((p) => p.id === selectedChatId) ?? null
+
+  useEffect(() => {
+    if (selectedChatId && !chatState.profiles.some((p) => p.id === selectedChatId)) {
+      setSelectedChatId(chatState.profiles[0]?.id ?? '')
+    }
+  }, [chatState.profiles, selectedChatId])
+
+  useEffect(() => {
+    if (!selectedChatProfile) return
+    setChatName(selectedChatProfile.name)
+    setChatProvider(selectedChatProfile.provider)
+    setChatBaseUrl(selectedChatProfile.baseUrl)
+    setChatModel(selectedChatProfile.model)
+    setChatSystemPrompt(selectedChatProfile.systemPrompt ?? '')
+    setChatKeyInput('')
+    setChatTestMsg(null)
+  }, [
+    selectedChatProfile?.id,
+    selectedChatProfile?.name,
+    selectedChatProfile?.provider,
+    selectedChatProfile?.baseUrl,
+    selectedChatProfile?.model,
+    selectedChatProfile?.systemPrompt
+  ])
+
+  const handleStartNewChatProfile = (): void => {
+    setSelectedChatId('')
+    setChatName('自定义 AI 渠道')
+    setChatProvider('openai-compatible')
+    setChatBaseUrl('https://openrouter.ai/api/v1')
+    setChatModel('google/gemini-2.0-flash-exp:free')
+    setChatSystemPrompt('')
+    setChatKeyInput('')
+    setChatTestMsg(null)
+  }
+
+  const handleSaveChat = async (): Promise<void> => {
+    if (!chatName.trim() || !chatBaseUrl.trim() || !chatModel.trim()) return
+    setChatBusy(true)
+    setChatTestMsg(null)
+    try {
+      await onSaveChatProfile({
+        id: selectedChatId || undefined,
+        name: chatName.trim(),
+        provider: chatProvider,
+        baseUrl: chatBaseUrl.trim(),
+        model: chatModel.trim(),
+        systemPrompt: chatSystemPrompt.trim() || undefined
+      })
+      if (selectedChatId && chatKeyInput.trim()) {
+        const ok = await onSetChatKey(selectedChatId, chatKeyInput.trim())
+        if (ok) setChatKeyInput('')
+      }
+    } finally {
+      setChatBusy(false)
+    }
+  }
+
+  const handleSaveChatKeyOnly = async (): Promise<void> => {
+    if (!selectedChatId || !chatKeyInput.trim()) return
+    setChatBusy(true)
+    try {
+      const ok = await onSetChatKey(selectedChatId, chatKeyInput.trim())
+      if (ok) {
+        setChatKeyInput('')
+        setChatTestMsg({ ok: true, text: '密钥已加密保存' })
+      }
+    } finally {
+      setChatBusy(false)
+    }
+  }
+
+  const handleTestChat = async (): Promise<void> => {
+    if (!selectedChatId) return
+    setChatBusy(true)
+    setChatTestMsg(null)
+    try {
+      if (chatKeyInput.trim()) {
+        await onSetChatKey(selectedChatId, chatKeyInput.trim())
+        setChatKeyInput('')
+      }
+      const res = await onTestChatConnection(selectedChatId)
+      setChatTestMsg({
+        ok: res.ok,
+        text: res.ok ? res.message || '连接测试通过' : res.error || '连接失败'
+      })
+    } finally {
+      setChatBusy(false)
+    }
+  }
 
   useEffect(() => {
     if (!confirmQuit) return
@@ -192,7 +329,250 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
           </div>
         </div>
 
-        {/* 1. Home Assistant API */}
+        {/* 1. Daily AI Chat Hub Mode & Encrypted API Keys */}
+        <div className="settings-group">
+          <div className="settings-group-title">
+            <span>
+              <Bot size={13} style={{ verticalAlign: 'middle', marginRight: u(5) }} />
+              日常 AI 对话区（模式与渠道）
+            </span>
+            <span className={`pill ${chatState.encryptionAvailable ? 'emerald' : 'amber'}`}>
+              {chatState.encryptionAvailable ? 'DPAPI 加密就绪' : '加密不可用'}
+            </span>
+          </div>
+
+          <label className="settings-label">中栏下方显示模式（顶部按钮已移入此处，为桌面吸附释放全高）</label>
+          <div className="segmented" style={{ gridTemplateColumns: '1fr 1fr 1fr', padding: 3 }}>
+            <button
+              className={`segmented-btn ${chatState.mode === 'api' ? 'active' : ''}`}
+              style={{ minHeight: u(34), fontSize: u(12) }}
+              onClick={() => void onSetChatMode('api')}
+            >
+              <Bot size={13} /> API 原生
+            </button>
+            <button
+              className={`segmented-btn ${chatState.mode === 'web' ? 'active' : ''}`}
+              style={{ minHeight: u(34), fontSize: u(12) }}
+              onClick={() => void onSetChatMode('web')}
+            >
+              <Globe size={13} /> 网页版
+            </button>
+            <button
+              className={`segmented-btn ${chatState.mode === 'desktop' ? 'active' : ''}`}
+              style={{ minHeight: u(34), fontSize: u(12) }}
+              onClick={() => void onSetChatMode('desktop')}
+            >
+              <Monitor size={13} /> 桌面吸附
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', gap: u(6), flexWrap: 'wrap' }}>
+            <button
+              className="touch-btn compact primary"
+              style={{ flex: 1, minHeight: u(34), fontSize: u(12) }}
+              onClick={onQuickDockGemini}
+              title="切换至桌面模式、关闭设置并直接吸附 Gemini 桌面端主窗"
+            >
+              <Magnet size={13} />
+              切到桌面并吸附 Gemini
+            </button>
+            {dock.chatWindow && (
+              <button
+                className="touch-btn compact amber"
+                style={{ minHeight: u(34), fontSize: u(12) }}
+                onClick={onReleaseChat}
+              >
+                <Unlock size={13} />
+                释放桌面窗
+              </button>
+            )}
+            <button
+              className="touch-btn compact"
+              style={{ minHeight: u(34), fontSize: u(12) }}
+              onClick={onLaunchGemini}
+            >
+              <Rocket size={13} />
+              启动 Gemini
+            </button>
+            <button
+              className={`touch-btn compact ${chatExpanded ? 'emerald' : ''}`}
+              style={{ minHeight: u(34), fontSize: u(12) }}
+              onClick={onToggleChatExpanded}
+              title="是否将中栏整列交给 AI 对话区"
+            >
+              {chatExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+              {chatExpanded ? '还原中栏' : '整列展开'}
+            </button>
+          </div>
+
+          <div className="divider-line" style={{ margin: `${u(2)} 0` }} />
+
+          <div className="settings-label" style={{ opacity: 0.85 }}>
+            Gemini Developer API（AI Studio Key）与 Antigravity 订阅额度完全独立；更换接口地址会自动清除旧 Key。
+          </div>
+
+          <div style={{ display: 'flex', gap: u(5), flexWrap: 'wrap' }}>
+            {chatState.profiles.map((p) => (
+              <button
+                key={p.id}
+                className={`touch-btn compact ${selectedChatId === p.id ? 'primary' : ''}`}
+                style={{ minHeight: u(32), padding: `0 ${u(9)}`, fontSize: u(12) }}
+                onClick={() => setSelectedChatId(p.id)}
+              >
+                <span className={`chat-key-dot ${p.hasKey ? 'ready' : ''}`} />
+                {p.name}
+              </button>
+            ))}
+            <button
+              className={`touch-btn compact ${selectedChatId === '' ? 'emerald' : ''}`}
+              style={{ minHeight: u(32), padding: `0 ${u(8)}`, fontSize: u(12) }}
+              onClick={handleStartNewChatProfile}
+              title="新增自定义 OpenAI 兼容或 Gemini 渠道"
+            >
+              <Plus size={12} /> 新增
+            </button>
+          </div>
+
+          <div className="segmented" style={{ gridTemplateColumns: '1fr 1fr 1fr', padding: 3 }}>
+            {(
+              [
+                ['gemini', 'Gemini 原生'],
+                ['deepseek', 'DeepSeek'],
+                ['openai-compatible', 'OpenAI 兼容']
+              ] as [ChatProvider, string][]
+            ).map(([prov, label]) => (
+              <button
+                key={prov}
+                className={`segmented-btn ${chatProvider === prov ? 'active' : ''}`}
+                style={{ minHeight: u(32), fontSize: u(11.5) }}
+                onClick={() => {
+                  setChatProvider(prov)
+                  if (prov === 'gemini') {
+                    setChatBaseUrl('https://generativelanguage.googleapis.com')
+                    setChatModel('gemini-2.5-flash')
+                  } else if (prov === 'deepseek') {
+                    setChatBaseUrl('https://api.deepseek.com')
+                    setChatModel('deepseek-chat')
+                  }
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: u(6) }}>
+            <div>
+              <label className="settings-label">渠道名称</label>
+              <input
+                className="text-input settings-input"
+                value={chatName}
+                onChange={(e) => setChatName(e.target.value)}
+                placeholder="Gemini Flash (AI Studio)"
+              />
+            </div>
+            <div>
+              <label className="settings-label">模型 ID</label>
+              <input
+                className="text-input settings-input"
+                value={chatModel}
+                onChange={(e) => setChatModel(e.target.value)}
+                placeholder="gemini-2.5-flash"
+              />
+            </div>
+          </div>
+
+          <label className="settings-label">API Base URL（默认 HTTPS；本地 Ollama 允许 127.0.0.1）</label>
+          <input
+            className="text-input settings-input"
+            value={chatBaseUrl}
+            onChange={(e) => setChatBaseUrl(e.target.value)}
+            placeholder="https://generativelanguage.googleapis.com"
+          />
+
+          <label className="settings-label">
+            <KeyRound size={12} /> API Key（仅加密写入本地，渲染层不回显明文）
+          </label>
+          <div style={{ display: 'flex', gap: u(6) }}>
+            <input
+              className="text-input settings-input"
+              style={{ flex: 1 }}
+              type="password"
+              value={chatKeyInput}
+              onChange={(e) => setChatKeyInput(e.target.value)}
+              placeholder={
+                selectedChatProfile?.hasKey
+                  ? '已安全加密保存（留空保持不变）'
+                  : selectedChatId
+                    ? '粘贴 API Key（如 AIza... / sk-...）'
+                    : '请先点下方「保存渠道」，再录入密钥'
+              }
+            />
+            {selectedChatId && chatKeyInput.trim() && (
+              <button
+                className="touch-btn compact emerald"
+                style={{ minHeight: u(36), padding: `0 ${u(10)}`, fontSize: u(12) }}
+                disabled={chatBusy}
+                onClick={() => void handleSaveChatKeyOnly()}
+              >
+                存 Key
+              </button>
+            )}
+          </div>
+
+          {chatTestMsg && (
+            <div style={{ fontSize: u(11.5), color: chatTestMsg.ok ? '#6ee7b7' : '#fbbf24' }}>
+              {chatTestMsg.text}
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: u(6), flexWrap: 'wrap' }}>
+            <button
+              className="touch-btn compact primary"
+              style={{ flex: 1, minHeight: u(34), fontSize: u(12) }}
+              disabled={chatBusy || !chatName.trim() || !chatBaseUrl.trim() || !chatModel.trim()}
+              onClick={() => void handleSaveChat()}
+            >
+              <Check size={13} />
+              {selectedChatId ? '保存渠道' : '创建渠道'}
+            </button>
+            {selectedChatId && (
+              <button
+                className="touch-btn compact emerald"
+                style={{ minHeight: u(34), fontSize: u(12) }}
+                disabled={chatBusy || (!selectedChatProfile?.hasKey && !chatKeyInput.trim())}
+                onClick={() => void handleTestChat()}
+              >
+                <RefreshCw size={13} />
+                测试连接
+              </button>
+            )}
+            {selectedChatProfile?.hasKey && (
+              <button
+                className="touch-btn compact"
+                style={{ minHeight: u(34), fontSize: u(12), color: '#fda4af' }}
+                disabled={chatBusy}
+                onClick={() => void onClearChatKey(selectedChatProfile.id)}
+                title="清除该渠道本地加密 Key"
+              >
+                清 Key
+              </button>
+            )}
+            {selectedChatProfile && chatState.profiles.length > 1 && (
+              <button
+                className="touch-btn compact"
+                style={{ minHeight: u(34), padding: `0 ${u(8)}`, color: '#fda4af' }}
+                disabled={chatBusy}
+                onClick={() => void onDeleteChatProfile(selectedChatProfile.id)}
+                title="删除该渠道"
+              >
+                <Trash2 size={13} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* 2. Home Assistant API */}
         <div className="settings-group">
           <div className="settings-group-title">
             <span>Home Assistant API（可选）</span>
