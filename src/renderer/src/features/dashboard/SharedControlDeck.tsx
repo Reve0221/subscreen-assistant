@@ -23,6 +23,7 @@ import type {
   QuickAppIcon,
   QuickAppItem
 } from '@shared/contracts'
+import { u } from '../../styles/scale'
 
 export type SharedDeckVariant = 'stacked' | 'side-by-side' | 'ultrabar'
 
@@ -132,7 +133,12 @@ export const SharedControlDeck: React.FC<SharedControlDeckProps> = ({
               <SlidersHorizontal size={11} /> 自选
             </button>
           </div>
-          <div className="adaptive-grid cols-4">
+          <div
+            className="adaptive-grid cols-4 half-tiles"
+            style={{
+              gridAutoRows: `minmax(${u(48)}, ${u(88)})`
+            }}
+          >
             {haEmpty ? (
               <button className="home-tile empty-slot" style={{ gridColumn: '1 / -1' }} onClick={onOpenHomeDrawer}>
                 <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>点击自选添加智能开关</span>
@@ -176,7 +182,12 @@ export const SharedControlDeck: React.FC<SharedControlDeckProps> = ({
               <Rocket size={11} /> 管理
             </button>
           </div>
-          <div className="adaptive-grid cols-4">
+          <div
+            className="adaptive-grid cols-4 half-tiles"
+            style={{
+              gridAutoRows: `minmax(${u(48)}, ${u(88)})`
+            }}
+          >
             {appsEmpty ? (
               <button className="app-tile empty-slot" style={{ gridColumn: '1 / -1' }} onClick={onOpenAppsDrawer}>
                 <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>点击管理添加游戏 / 软件</span>
@@ -240,9 +251,9 @@ export const SharedControlDeck: React.FC<SharedControlDeckProps> = ({
           </div>
 
           <div
-            className="adaptive-grid"
+            className="adaptive-grid half-tiles"
             style={{
-              gridTemplateRows: `repeat(${isShortHeight ? 1 : 2}, minmax(46px, 1fr))`
+              gridTemplateRows: `repeat(${isShortHeight ? 1 : 2}, minmax(${u(46)}, ${u(52)}))`
             }}
           >
             {visibleHa.length === 0 ? (
@@ -311,14 +322,14 @@ export const SharedControlDeck: React.FC<SharedControlDeckProps> = ({
           </div>
 
           <div
-            className="adaptive-grid"
+            className="adaptive-grid half-tiles"
             style={{
-              gridTemplateRows: `repeat(${isShortHeight ? 1 : 2}, minmax(46px, 1fr))`
+              gridTemplateRows: `repeat(${isShortHeight ? 1 : 2}, minmax(${u(46)}, ${u(52)}))`
             }}
           >
             {visibleApps.length === 0 ? (
               <button className="app-tile empty-slot" style={{ gridColumn: '1 / -1' }} onClick={onOpenAppsDrawer}>
-                <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>点击管理</span>
+                <span style={{ fontSize: u(12), color: 'var(--text-secondary)' }}>点击管理</span>
               </button>
             ) : (
               visibleApps.map((item) => (
@@ -345,21 +356,21 @@ export const SharedControlDeck: React.FC<SharedControlDeckProps> = ({
       <div
         className="shared-section"
         style={{
-          flex: haEmpty && !appsEmpty ? '0 0 auto' : `${haRows} 1 0`,
-          minHeight: haEmpty ? 84 : 96
+          flex: haEmpty && !appsEmpty ? '0 0 auto' : '0 1 auto',
+          minHeight: haEmpty ? u(84) : u(96)
         }}
       >
         <div className="panel-header">
           <div className="panel-title">
             <span className={`status-dot ${homeState.connection.connected ? 'emerald' : 'amber'}`} />
             {haTitle}
-            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 500 }}>
+            <span style={{ fontSize: u(11), color: 'var(--text-muted)', fontWeight: 500 }}>
               2×{haRows}
             </span>
           </div>
           <button
             className="pill emerald"
-            style={{ cursor: 'pointer', padding: '3px 9px' }}
+            style={{ cursor: 'pointer', padding: `${u(3)} ${u(9)}` }}
             onClick={onOpenHomeDrawer}
           >
             <SlidersHorizontal size={11} />
@@ -368,16 +379,16 @@ export const SharedControlDeck: React.FC<SharedControlDeckProps> = ({
         </div>
 
         <div
-          className="adaptive-grid"
+          className="adaptive-grid half-tiles"
           style={{
             gridTemplateRows: haEmpty
-              ? 'minmax(52px, 60px)'
-              : `repeat(${Math.max(1, Math.ceil(sortedTiles.length / 2))}, minmax(54px, 1fr))`
+              ? `minmax(${u(52)}, ${u(60)})`
+              : `repeat(${Math.max(1, Math.ceil(sortedTiles.length / 2))}, ${u(116)})`
           }}
         >
           {haEmpty ? (
             <button className="home-tile empty-slot" style={{ gridColumn: '1 / -1' }} onClick={onOpenHomeDrawer}>
-              <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+              <span style={{ fontSize: u(12.5), color: 'var(--text-secondary)' }}>
                 未选开关（已收缩至 2×1）· 点击自选添加
               </span>
             </button>
@@ -412,24 +423,26 @@ export const SharedControlDeck: React.FC<SharedControlDeckProps> = ({
         </div>
       </div>
 
+      <div className="divider-line" />
+
       <div
         className="shared-section"
         style={{
-          flex: appsEmpty && !haEmpty ? '0 0 auto' : `${appRows} 1 0`,
-          minHeight: appsEmpty ? 84 : 96
+          flex: appsEmpty && !haEmpty ? '0 0 auto' : '0 1 auto',
+          minHeight: appsEmpty ? u(84) : u(96)
         }}
       >
         <div className="panel-header">
           <div className="panel-title">
             <span className="status-dot cyan" />
             快捷打开
-            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 500 }}>
+            <span style={{ fontSize: u(11), color: 'var(--text-muted)', fontWeight: 500 }}>
               2×{appRows}
             </span>
           </div>
           <button
             className="pill cyan"
-            style={{ cursor: 'pointer', padding: '3px 9px' }}
+            style={{ cursor: 'pointer', padding: `${u(3)} ${u(9)}` }}
             onClick={onOpenAppsDrawer}
           >
             <Rocket size={11} />
@@ -438,16 +451,16 @@ export const SharedControlDeck: React.FC<SharedControlDeckProps> = ({
         </div>
 
         <div
-          className="adaptive-grid"
+          className="adaptive-grid half-tiles"
           style={{
             gridTemplateRows: appsEmpty
-              ? 'minmax(52px, 60px)'
-              : `repeat(${Math.max(1, Math.ceil(sortedApps.length / 2))}, minmax(54px, 1fr))`
+              ? `minmax(${u(52)}, ${u(60)})`
+              : `repeat(${Math.max(1, Math.ceil(sortedApps.length / 2))}, ${u(116)})`
           }}
         >
           {appsEmpty ? (
             <button className="app-tile empty-slot" style={{ gridColumn: '1 / -1' }} onClick={onOpenAppsDrawer}>
-              <span style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+              <span style={{ fontSize: u(12.5), color: 'var(--text-secondary)' }}>
                 暂无快捷应用（已收缩至 2×1）· 点击添加游戏 / 软件
               </span>
             </button>

@@ -13,5 +13,6 @@ userData/
 ha-secret.json
 app-settings.json
 quick-apps.json
+agent-apps.json
 home-tiles.json
 dock-snapshot.json

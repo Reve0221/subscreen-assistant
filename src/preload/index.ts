@@ -38,6 +38,7 @@ const assistantApi: AssistantApi = {
     setDimmed: (value: boolean) => ipcRenderer.invoke(IPC.SHELL_SET_DIMMED, value),
     setTouchLocked: (value: boolean) => ipcRenderer.invoke(IPC.SHELL_SET_TOUCH_LOCKED, value),
     setUiScale: (scale: number) => ipcRenderer.invoke(IPC.SHELL_SET_UI_SCALE, scale),
+    setAutoUiScale: (enabled: boolean) => ipcRenderer.invoke(IPC.SHELL_SET_AUTO_UI_SCALE, enabled),
     quit: () => ipcRenderer.invoke(IPC.SHELL_QUIT),
     onStateChanged: (cb) => subscribe<ShellState>(IPC.SHELL_STATE_CHANGED, cb)
   },
@@ -96,6 +97,11 @@ const assistantApi: AssistantApi = {
     launch: (id: string) => ipcRenderer.invoke(IPC.APPS_LAUNCH, id),
     browseFile: () => ipcRenderer.invoke(IPC.APPS_BROWSE),
     discoverShortcuts: () => ipcRenderer.invoke(IPC.APPS_DISCOVER)
+  },
+  agentApps: {
+    list: () => ipcRenderer.invoke(IPC.AGENT_APPS_LIST),
+    save: (items: QuickAppItem[]) => ipcRenderer.invoke(IPC.AGENT_APPS_SAVE, items),
+    launch: (id: string) => ipcRenderer.invoke(IPC.AGENT_APPS_LAUNCH, id)
   },
   media: {
     send: (command: MediaCommand) => ipcRenderer.invoke(IPC.MEDIA_COMMAND, command)

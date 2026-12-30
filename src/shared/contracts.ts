@@ -47,6 +47,8 @@ export interface ShellState {
   dimmed: boolean
   touchLocked: boolean
   uiScale: number
+  autoUiScale: boolean
+  recommendedUiScale: number
   shortcuts: {
     qqToggle: string
     pipToggle: string
@@ -259,6 +261,8 @@ export interface AppPreferences {
   dock: {
     autoSnapQq: boolean
     layoutOverride: LayoutOverride
+    autoUiScale: boolean
+    uiScale: number
     qqShortcut: string
     pipShortcut: string
     agentShortcut: string
@@ -280,6 +284,7 @@ export const IPC = {
   SHELL_SET_DIMMED: 'shell:set-dimmed',
   SHELL_SET_TOUCH_LOCKED: 'shell:set-touch-locked',
   SHELL_SET_UI_SCALE: 'shell:set-ui-scale',
+  SHELL_SET_AUTO_UI_SCALE: 'shell:set-auto-ui-scale',
   SHELL_QUIT: 'shell:quit',
   SHELL_STATE_CHANGED: 'shell:state-changed',
 
@@ -336,6 +341,11 @@ export const IPC = {
   APPS_BROWSE: 'apps:browse',
   APPS_DISCOVER: 'apps:discover',
 
+  // AI Agent Quick Launch
+  AGENT_APPS_LIST: 'agent-apps:list',
+  AGENT_APPS_SAVE: 'agent-apps:save',
+  AGENT_APPS_LAUNCH: 'agent-apps:launch',
+
   // Media
   MEDIA_COMMAND: 'media:command'
 } as const
@@ -351,6 +361,7 @@ export interface AssistantApi {
     setDimmed: (value: boolean) => Promise<ShellState>
     setTouchLocked: (value: boolean) => Promise<ShellState>
     setUiScale: (scale: number) => Promise<ShellState>
+    setAutoUiScale: (enabled: boolean) => Promise<ShellState>
     quit: () => Promise<void>
     onStateChanged: (cb: (state: ShellState) => void) => () => void
   }
@@ -406,6 +417,11 @@ export interface AssistantApi {
     launch: (id: string) => Promise<{ ok: boolean; error?: string }>
     browseFile: () => Promise<{ label: string; target: string } | null>
     discoverShortcuts: () => Promise<DiscoveredShortcut[]>
+  }
+  agentApps: {
+    list: () => Promise<QuickAppItem[]>
+    save: (items: QuickAppItem[]) => Promise<QuickAppItem[]>
+    launch: (id: string) => Promise<{ ok: boolean; error?: string }>
   }
   media: {
     send: (command: MediaCommand) => Promise<{ ok: boolean }>

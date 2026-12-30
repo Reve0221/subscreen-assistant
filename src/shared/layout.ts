@@ -29,6 +29,29 @@ export interface LayoutProfile {
   sharedColumns: 2 | 4
 }
 
+export const MIN_UI_SCALE = 0.75
+export const MAX_UI_SCALE = 2.5
+
+export function clampUiScale(scale: number): number {
+  if (!Number.isFinite(scale)) return 1
+  const snapped = Math.round(scale * 20) / 20
+  return Math.min(MAX_UI_SCALE, Math.max(MIN_UI_SCALE, snapped))
+}
+
+/**
+ * Computes a comfortable vector UI scale for high-resolution displays
+ * running at low Windows DPI scaling (e.g. 3840x2160 @ 100% -> 2.0x,
+ * 2560x1440 @ 100% -> 1.35x, 1920x1080 @ 200% -> 1.0x).
+ * Keeps Electron webContents zoomFactor locked at 1 so Win32 coordinates stay exact.
+ */
+export function recommendUiScale(widthDip: number, heightDip: number): number {
+  const w = Math.max(320, widthDip || 1920)
+  const h = Math.max(240, heightDip || 1080)
+  if (w <= 1920 || h <= 1080) return 1
+  const factor = Math.min(w / 1920, h / 1080)
+  return clampUiScale(factor)
+}
+
 export function detectLayoutTier(widthDip: number, heightDip: number): LayoutTier {
   const w = Math.max(320, widthDip || 1920)
   const h = Math.max(240, heightDip || 1080)

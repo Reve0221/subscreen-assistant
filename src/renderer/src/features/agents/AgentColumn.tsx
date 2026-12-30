@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react'
-import { Bell, BellOff, ExternalLink, Focus, PanelLeftOpen, ShieldAlert } from 'lucide-react'
-import type { AgentSession, AgentStatus } from '@shared/contracts'
+import { Bell, BellOff, ExternalLink, Focus, PanelLeftOpen, Plus, ShieldAlert } from 'lucide-react'
+import type { AgentSession, AgentStatus, QuickAppItem } from '@shared/contracts'
 import type { AgentExpandMode } from '@shared/layout'
+import { u } from '../../styles/scale'
 
 export type AgentColumnVariant = 'list' | 'compact-grid' | 'ultrabar' | 'portrait'
 
@@ -9,11 +10,14 @@ interface AgentColumnProps {
   variant: AgentColumnVariant
   expandMode: AgentExpandMode
   sessions: AgentSession[]
+  agentApps: QuickAppItem[]
   activeAgentHwnd: string | null
   shortcutLabel: string
   onDockAgent: (hwnd: string) => void
   onFocus: (id: string) => void
   onOpenLink: (url: string) => void
+  onLaunchAgentApp: (id: string) => void
+  onOpenAgentAppsDrawer: () => void
 }
 
 const STATUS_PRIORITY: Record<AgentStatus, number> = {
@@ -50,11 +54,14 @@ export const AgentColumn: React.FC<AgentColumnProps> = ({
   variant,
   expandMode,
   sessions,
+  agentApps,
   activeAgentHwnd,
   shortcutLabel,
   onDockAgent,
   onFocus,
-  onOpenLink
+  onOpenLink,
+  onLaunchAgentApp,
+  onOpenAgentAppsDrawer
 }) => {
   const [muted, setMuted] = useState(false)
 
@@ -76,6 +83,11 @@ export const AgentColumn: React.FC<AgentColumnProps> = ({
   const primaryCandidate = useMemo(
     () => sorted.find((s) => Boolean(s.hwnd)) ?? sorted[0],
     [sorted]
+  )
+
+  const sortedAgentApps = useMemo(
+    () => [...agentApps].sort((a, b) => a.order - b.order),
+    [agentApps]
   )
 
   const isCompactGrid = variant === 'compact-grid'
@@ -112,10 +124,10 @@ export const AgentColumn: React.FC<AgentColumnProps> = ({
       <div className={`agent-list ${isCompactGrid ? 'grid-2x2' : ''}`}>
         {sorted.length === 0 ? (
           <div className="agent-card" style={isCompactGrid ? { gridColumn: '1 / -1' } : undefined}>
-            <div className="agent-title" style={{ fontSize: 13.5 }}>
+            <div className="agent-title" style={{ fontSize: u(13.5) }}>
               未检测到活跃 AI Agent 窗口
             </div>
-            <div className="agent-summary" style={{ fontSize: 12 }}>
+            <div className="agent-summary" style={{ fontSize: u(12) }}>
               打开 T3 Code、Codex、Antigravity、DSH、Claude Code 或 Cursor 后自动出现。
             </div>
           </div>
@@ -202,6 +214,27 @@ export const AgentColumn: React.FC<AgentColumnProps> = ({
             )
           })
         )}
+      </div>
+
+      {/* Compact AI Agent Quick-Launch Pill Strip (same height as select pills) */}
+      <div className="agent-launch-strip">
+        {sortedAgentApps.map((app) => (
+          <button
+            key={app.id}
+            className="agent-launch-pill"
+            onClick={() => onLaunchAgentApp(app.id)}
+            title={`快速启动：${app.label}（${app.target}）`}
+          >
+            {app.label}
+          </button>
+        ))}
+        <button
+          className="agent-launch-pill add-pill"
+          onClick={onOpenAgentAppsDrawer}
+          title="自选扩展 AI Agent 快速启动按钮"
+        >
+          <Plus size={12} />
+        </button>
       </div>
 
       {!isCompactGrid && (

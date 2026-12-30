@@ -19,6 +19,7 @@ import {
   VolumeX
 } from 'lucide-react'
 import type { DockState, MediaCommand, MetricsSnapshot, ShellState } from '@shared/contracts'
+import { u } from '../../styles/scale'
 
 export type TelemetryVariant = 'panel' | 'topbar' | 'bar-strip'
 
@@ -125,17 +126,17 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
         </div>
 
         <div className="topbar-actions">
-          <div className="segmented" style={{ padding: 2, gap: 2 }}>
+          <div className="segmented" style={{ padding: u(2), gap: u(2) }}>
             <button
               className={`segmented-btn ${dock.mode === 'qq' ? 'active' : ''}`}
-              style={{ minHeight: 34, padding: '0 10px', fontSize: 12.5 }}
+              style={{ minHeight: u(34), padding: `0 ${u(10)}`, fontSize: u(12.5) }}
               onClick={() => onSwitchMode('qq')}
             >
               <MessageSquare size={14} /> QQ
             </button>
             <button
               className={`segmented-btn ${dock.mode === 'video' ? 'active' : ''}`}
-              style={{ minHeight: 34, padding: '0 10px', fontSize: 12.5 }}
+              style={{ minHeight: u(34), padding: `0 ${u(10)}`, fontSize: u(12.5) }}
               onClick={() => onSwitchMode('video')}
             >
               <Video size={14} /> 视频
@@ -144,7 +145,7 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
 
           <button
             className={`touch-btn compact ${isAttachedCurrent ? 'emerald' : 'primary'}`}
-            style={{ minHeight: 38, padding: '0 10px', fontSize: 12.5 }}
+            style={{ minHeight: u(38), padding: `0 ${u(10)}`, fontSize: u(12.5) }}
             onClick={onDockPrimaryAction}
           >
             {isAttachedCurrent ? <Unlock size={14} /> : <Pin size={14} />}
@@ -154,7 +155,7 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
           {dock.mode === 'qq' && (
             <button
               className={`touch-btn compact ${dock.qqDualMode ? 'emerald' : ''}`}
-              style={{ minHeight: 38, padding: '0 9px', fontSize: 12 }}
+              style={{ minHeight: u(38), padding: `0 ${u(9)}`, fontSize: u(12) }}
               onClick={onToggleQqDualMode}
               title="将 QQ 槽位平分为两份显示两个不同 QQ 界面"
             >
@@ -166,7 +167,7 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
           {dock.mode === 'qq' && !isAnyQqShown && (
             <button
               className="touch-btn compact amber"
-              style={{ minHeight: 38, padding: '0 9px', fontSize: 12 }}
+              style={{ minHeight: u(38), padding: `0 ${u(9)}`, fontSize: u(12) }}
               onClick={onShowQq}
               title="将 QQ 窗口显示到前台"
             >
@@ -177,7 +178,7 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
 
           <button
             className="touch-btn compact"
-            style={{ minHeight: 38, width: 38, padding: 0 }}
+            style={{ minHeight: u(38), width: u(38), padding: 0 }}
             onClick={() => onMediaCommand('play_pause')}
             title="播放 / 暂停"
           >
@@ -185,7 +186,7 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
           </button>
           <button
             className={`touch-btn compact ${shell.dimmed ? 'primary' : ''}`}
-            style={{ minHeight: 38, width: 38, padding: 0 }}
+            style={{ minHeight: u(38), width: u(38), padding: 0 }}
             onClick={onToggleDim}
             title="暗化防烧屏"
           >
@@ -193,7 +194,7 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
           </button>
           <button
             className={`touch-btn compact ${shell.touchLocked ? 'amber' : ''}`}
-            style={{ minHeight: 38, width: 38, padding: 0 }}
+            style={{ minHeight: u(38), width: u(38), padding: 0 }}
             onClick={onToggleTouchLock}
             title="防误触锁定"
           >
@@ -201,7 +202,7 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
           </button>
           <button
             className="touch-btn compact"
-            style={{ minHeight: 38, width: 38, padding: 0 }}
+            style={{ minHeight: u(38), width: u(38), padding: 0 }}
             onClick={onOpenSettings}
             title="应用与 API 设置"
           >
@@ -210,10 +211,10 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
           <button
             className={`touch-btn compact ${confirmQuit ? 'amber' : ''}`}
             style={{
-              minHeight: 38,
-              padding: confirmQuit ? '0 8px' : 0,
-              width: confirmQuit ? 'auto' : 38,
-              fontSize: 12,
+              minHeight: u(38),
+              padding: confirmQuit ? `0 ${u(8)}` : 0,
+              width: confirmQuit ? 'auto' : u(38),
+              fontSize: u(12),
               color: confirmQuit ? undefined : '#fda4af',
               borderColor: confirmQuit ? undefined : 'rgba(251,113,133,0.35)'
             }}
@@ -324,11 +325,11 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
   /* ==================== VARIANT 3: STANDARD PANEL (Left Column Bottom Half — Astra Consensus!) ==================== */
   return (
     <div className="telemetry-panel">
-      <div className="clock-strip" style={{ paddingBottom: 7 }}>
-        <div className="clock-time" style={{ fontSize: 26 }}>
+      <div className="clock-strip" style={{ paddingBottom: u(7) }}>
+        <div className="clock-time" style={{ fontSize: u(26) }}>
           {timeText}
         </div>
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: u(6), alignItems: 'center' }}>
           <button
             className="pill"
             style={{ cursor: 'pointer' }}
@@ -423,10 +424,10 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
       </div>
 
       {/* Mode Switch & Dock Row */}
-      <div className="segmented" style={{ padding: 3 }}>
+      <div className="segmented" style={{ padding: u(3) }}>
         <button
           className={`segmented-btn ${dock.mode === 'qq' ? 'active' : ''}`}
-          style={{ minHeight: 40, fontSize: 13.5 }}
+          style={{ minHeight: u(40), fontSize: u(13.5) }}
           onClick={() => onSwitchMode('qq')}
         >
           <MessageSquare size={15} />
@@ -434,7 +435,7 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
         </button>
         <button
           className={`segmented-btn ${dock.mode === 'video' ? 'active' : ''}`}
-          style={{ minHeight: 40, fontSize: 13.5 }}
+          style={{ minHeight: u(40), fontSize: u(13.5) }}
           onClick={() => onSwitchMode('video')}
         >
           <Video size={15} />
@@ -478,10 +479,10 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
       </div>
 
       {dock.mode === 'qq' && (
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div style={{ display: 'flex', gap: u(6) }}>
           <button
             className={`touch-btn compact ${dock.qqDualMode ? 'emerald' : ''}`}
-            style={{ flex: 1, minHeight: 36, fontSize: 12.5 }}
+            style={{ flex: 1, minHeight: u(36), fontSize: u(12.5) }}
             onClick={onToggleQqDualMode}
             title="将 QQ 区域平分成两份，同时显示两个不同 QQ 窗口"
           >
@@ -491,7 +492,7 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
           {!isAnyQqShown && (
             <button
               className="touch-btn compact amber"
-              style={{ flex: 1, minHeight: 36, fontSize: 12.5 }}
+              style={{ flex: 1, minHeight: u(36), fontSize: u(12.5) }}
               onClick={onShowQq}
               title="将 QQ 窗口恢复并显示到前台"
             >
@@ -503,11 +504,11 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
       )}
 
       {/* Media & System Quick Deck */}
-      <div className="sys-deck" style={{ gap: 6 }}>
+      <div className="sys-deck" style={{ gap: u(6) }}>
         <div className="media-row">
           <button
             className="touch-btn compact"
-            style={{ padding: 0, minHeight: 36 }}
+            style={{ padding: 0, minHeight: u(36) }}
             onClick={() => onMediaCommand('prev')}
             title="上一首"
           >
@@ -515,7 +516,7 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
           </button>
           <button
             className="touch-btn compact"
-            style={{ padding: 0, minHeight: 36 }}
+            style={{ padding: 0, minHeight: u(36) }}
             onClick={() => onMediaCommand('play_pause')}
             title="播放 / 暂停"
           >
@@ -523,7 +524,7 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
           </button>
           <button
             className="touch-btn compact"
-            style={{ padding: 0, minHeight: 36 }}
+            style={{ padding: 0, minHeight: u(36) }}
             onClick={() => onMediaCommand('next')}
             title="下一首"
           >
@@ -531,7 +532,7 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
           </button>
           <button
             className="touch-btn compact"
-            style={{ padding: 0, minHeight: 36 }}
+            style={{ padding: 0, minHeight: u(36) }}
             onClick={() => onMediaCommand('mute')}
             title="静音"
           >
@@ -539,7 +540,7 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
           </button>
           <button
             className="touch-btn compact"
-            style={{ padding: 0, minHeight: 36 }}
+            style={{ padding: 0, minHeight: u(36) }}
             onClick={() => onMediaCommand('volume_up')}
             title="增大音量"
           >
@@ -550,28 +551,28 @@ export const TelemetryBlock: React.FC<TelemetryBlockProps> = ({
         <div className="sys-row four-cols">
           <button
             className={`touch-btn compact ${shell.dimmed ? 'primary' : ''}`}
-            style={{ minHeight: 36, padding: '0 6px' }}
+            style={{ minHeight: u(36), padding: `0 ${u(6)}` }}
             onClick={onToggleDim}
           >
             <Moon size={14} /> 暗化
           </button>
           <button
             className={`touch-btn compact ${shell.alwaysOnTop ? 'primary' : ''}`}
-            style={{ minHeight: 36, padding: '0 6px' }}
+            style={{ minHeight: u(36), padding: `0 ${u(6)}` }}
             onClick={onToggleAlwaysOnTop}
           >
             <Pin size={14} /> 置顶
           </button>
           <button
             className={`touch-btn compact ${shell.touchLocked ? 'amber' : ''}`}
-            style={{ minHeight: 36, padding: '0 6px' }}
+            style={{ minHeight: u(36), padding: `0 ${u(6)}` }}
             onClick={onToggleTouchLock}
           >
             <Lock size={14} /> 锁定
           </button>
           <button
             className="touch-btn compact"
-            style={{ minHeight: 36, padding: '0 6px' }}
+            style={{ minHeight: u(36), padding: `0 ${u(6)}` }}
             onClick={onOpenSettings}
             title="打开应用与可选 API 设置"
           >

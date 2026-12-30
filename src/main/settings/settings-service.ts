@@ -1,4 +1,5 @@
 import type { AppPreferences, LayoutOverride, SmartHomeProviderId } from '../../shared/contracts'
+import { clampUiScale } from '../../shared/layout'
 import { readJson, writeJson } from '../storage'
 
 const settingsFile = 'app-settings.json'
@@ -22,6 +23,8 @@ export function defaultPreferences(): AppPreferences {
     dock: {
       autoSnapQq: true,
       layoutOverride: 'auto',
+      autoUiScale: true,
+      uiScale: 1,
       qqShortcut: 'Ctrl+Alt+Q',
       pipShortcut: 'Ctrl+Alt+V',
       agentShortcut: 'Ctrl+Alt+A'
@@ -72,6 +75,8 @@ export class SettingsService {
         layoutOverride: dk.layoutOverride && validLayouts.has(dk.layoutOverride)
           ? dk.layoutOverride
           : def.dock.layoutOverride,
+        autoUiScale: typeof dk.autoUiScale === 'boolean' ? dk.autoUiScale : def.dock.autoUiScale,
+        uiScale: typeof dk.uiScale === 'number' ? clampUiScale(dk.uiScale) : def.dock.uiScale,
         qqShortcut: cleanStr(dk.qqShortcut, def.dock.qqShortcut, 40) || def.dock.qqShortcut,
         pipShortcut: cleanStr(dk.pipShortcut, def.dock.pipShortcut, 40) || def.dock.pipShortcut,
         agentShortcut: cleanStr(dk.agentShortcut, def.dock.agentShortcut, 40) || def.dock.agentShortcut

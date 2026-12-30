@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, FolderOpen, Plus, Trash2, X } from 'lucide-react'
 import type { DiscoveredShortcut, QuickAppIcon, QuickAppItem } from '@shared/contracts'
+import { u } from '../../styles/scale'
 
 interface AppLauncherDrawerProps {
+  mode?: 'apps' | 'agents'
   items: QuickAppItem[]
   maxApps: number
   sharedUsedRows: number
@@ -24,6 +26,7 @@ const ICON_OPTIONS: { value: QuickAppIcon; label: string }[] = [
 ]
 
 export const AppLauncherDrawer: React.FC<AppLauncherDrawerProps> = ({
+  mode = 'apps',
   items,
   maxApps,
   sharedUsedRows,
@@ -33,12 +36,13 @@ export const AppLauncherDrawer: React.FC<AppLauncherDrawerProps> = ({
   onBrowseFile,
   onDiscoverShortcuts
 }) => {
+  const isAgents = mode === 'agents'
   const [discovered, setDiscovered] = useState<DiscoveredShortcut[]>([])
   const [query, setQuery] = useState('')
   const [showCustomForm, setShowCustomForm] = useState(false)
   const [customLabel, setCustomLabel] = useState('')
   const [customTarget, setCustomTarget] = useState('')
-  const [customIcon, setCustomIcon] = useState<QuickAppIcon>('game')
+  const [customIcon, setCustomIcon] = useState<QuickAppIcon>(isAgents ? 'code' : 'game')
 
   useEffect(() => {
     void onDiscoverShortcuts().then(setDiscovered)
@@ -114,7 +118,9 @@ export const AppLauncherDrawer: React.FC<AppLauncherDrawerProps> = ({
       <div className="panel-header">
         <div className="panel-title">
           <span className="status-dot cyan" />
-          快捷应用 / 游戏 ({items.length}/{maxApps})
+          {isAgents
+            ? `自选 AI Agent 快捷启动 (${items.length}/${maxApps})`
+            : `快捷应用 / 游戏 (${items.length}/${maxApps})`}
         </div>
         <button className="touch-btn compact primary" onClick={onClose}>
           <X size={15} />
@@ -122,11 +128,13 @@ export const AppLauncherDrawer: React.FC<AppLauncherDrawerProps> = ({
         </button>
       </div>
 
-      <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-        中栏共用空间：{sharedUsedRows} / {sharedMaxRows} 行（与智能家居自动互补，各自保底 2×1）
+      <div style={{ fontSize: u(12), color: 'var(--text-secondary)' }}>
+        {isAgents
+          ? '显示在左侧「展开最近 Agent」上方的小按钮条，支持本地软件与网页链接（如 ChatGPT / Gemini / Claude）。'
+          : `中栏共用空间：${sharedUsedRows} / ${sharedMaxRows} 行（与智能家居自动互补，各自保底 2×1）`}
       </div>
 
-      <div style={{ display: 'flex', gap: 6 }}>
+      <div style={{ display: 'flex', gap: u(6) }}>
         <button
           className="touch-btn compact primary"
           style={{ flex: 1 }}
@@ -142,7 +150,7 @@ export const AppLauncherDrawer: React.FC<AppLauncherDrawerProps> = ({
           onClick={() => setShowCustomForm((v) => !v)}
         >
           <Plus size={15} />
-          Steam / 协议
+          {isAgents ? '网址 / 协议' : 'Steam / 协议'}
         </button>
       </div>
 
@@ -151,26 +159,30 @@ export const AppLauncherDrawer: React.FC<AppLauncherDrawerProps> = ({
           style={{
             display: 'flex',
             flexDirection: 'column',
-            gap: 6,
-            padding: 10,
-            borderRadius: 10,
+            gap: u(6),
+            padding: u(10),
+            borderRadius: u(10),
             background: 'rgba(255,255,255,0.04)',
             border: '1px solid rgba(255,255,255,0.1)'
           }}
         >
           <input
             className="text-input"
-            style={{ minHeight: 38, fontSize: 13 }}
+            style={{ minHeight: u(38), fontSize: u(13) }}
             value={customLabel}
             onChange={(e) => setCustomLabel(e.target.value)}
-            placeholder="显示名称（如 黑神话：悟空 / Steam）"
+            placeholder={isAgents ? '显示名称（如 Claude / DeepSeek）' : '显示名称（如 游戏 / 软件）'}
           />
           <input
             className="text-input"
-            style={{ minHeight: 38, fontSize: 13 }}
+            style={{ minHeight: u(38), fontSize: u(13) }}
             value={customTarget}
             onChange={(e) => setCustomTarget(e.target.value)}
-            placeholder="路径或协议（如 steam://rungameid/2358720）"
+            placeholder={
+              isAgents
+                ? '网址或协议（如 https://claude.ai/）'
+                : '路径或协议（如 steam://rungameid/...）'
+            }
           />
           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
             {ICON_OPTIONS.map((opt) => (

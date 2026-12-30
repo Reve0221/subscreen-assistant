@@ -8,7 +8,7 @@ const tools: [RegExp, AgentProvider][] = [
   [/\bantigravity\b/i, 'antigravity'],
   [/\bcodex\b/i, 'codex'],
   [/\bclaude\b/i, 'claude'],
-  [/\bdsh\b/i, 'dsh'],
+  [/\bdsh\b|deepseek[\s-]*harness/i, 'dsh'],
   [/\bcursor\b/i, 'cursor'],
   [/\b(windsurf|trae|kiro|opencode)\b/i, 'other']
 ]

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Check, KeyRound, Monitor, Power, RefreshCw, Shield, Trash2, X } from 'lucide-react'
+import { Check, KeyRound, Monitor, Power, RefreshCw, Shield, Sliders, Trash2, X } from 'lucide-react'
 import type {
   AppPreferences,
   DisplayFitMode,
@@ -8,13 +8,19 @@ import type {
   ShellState,
   SmartHomeProviderId
 } from '@shared/contracts'
+import { MAX_UI_SCALE, MIN_UI_SCALE } from '@shared/layout'
+import { u } from '../../styles/scale'
 
 interface SettingsDrawerProps {
   shell: ShellState
+  liveUiScale: number
   homeState: HomeStateSnapshot
   preferences: AppPreferences
   onClose: () => void
   onSavePreferences: (prefs: AppPreferences) => Promise<void>
+  onPreviewUiScale: (scale: number) => void
+  onCommitUiScale: (scale: number) => Promise<void>
+  onToggleAutoUiScale: (enabled: boolean) => Promise<void>
   onConfigureHa: (url: string, token?: string) => Promise<void>
   onClearHaToken: () => Promise<void>
   onSwitchProvider: (provider: SmartHomeProviderId) => Promise<void>
@@ -26,10 +32,14 @@ interface SettingsDrawerProps {
 
 export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   shell,
+  liveUiScale,
   homeState,
   preferences,
   onClose,
   onSavePreferences,
+  onPreviewUiScale,
+  onCommitUiScale,
+  onToggleAutoUiScale,
   onConfigureHa,
   onClearHaToken,
   onSwitchProvider,
@@ -98,7 +108,90 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
         </button>
       </div>
 
-      <div className="drawer-list" style={{ gap: 12 }}>
+      <div className="drawer-list" style={{ gap: u(12) }}>
+        {/* 0. High-DPI UI Scale Slider */}
+        <div className="settings-group">
+          <div className="settings-group-title">
+            <span>
+              <Sliders size={13} style={{ verticalAlign: 'middle', marginRight: u(5) }} />
+              UI 缩放与高 DPI 适配
+            </span>
+            <span className={`pill ${shell.autoUiScale ? 'emerald' : 'cyan'}`}>
+              {liveUiScale.toFixed(2)}×{shell.autoUiScale ? ' 自动' : ''}
+            </span>
+          </div>
+
+          <div className="settings-label" style={{ justifyContent: 'space-between' }}>
+            <span>
+              当前屏幕：{shell.viewportDip.width}×{shell.viewportDip.height} DIP
+            </span>
+            <span>高 DPI 建议：{shell.recommendedUiScale.toFixed(2)}×</span>
+          </div>
+
+          <div className="scale-slider-row">
+            <span className="settings-label">{MIN_UI_SCALE.toFixed(2)}×</span>
+            <input
+              type="range"
+              className="scale-slider"
+              min={MIN_UI_SCALE}
+              max={MAX_UI_SCALE}
+              step={0.05}
+              value={liveUiScale}
+              onChange={(e) => {
+                const v = Number(e.target.value)
+                onPreviewUiScale(v)
+                setDraft((prev) => ({
+                  ...prev,
+                  dock: { ...prev.dock, autoUiScale: false, uiScale: v }
+                }))
+              }}
+              onPointerUp={(e) => {
+                void onCommitUiScale(Number((e.target as HTMLInputElement).value))
+              }}
+              onKeyUp={(e) => {
+                void onCommitUiScale(Number((e.target as HTMLInputElement).value))
+              }}
+            />
+            <span className="settings-label">{MAX_UI_SCALE.toFixed(2)}×</span>
+          </div>
+
+          <div className="scale-presets">
+            {[1, 1.25, 1.5, 1.75, 2].map((val) => (
+              <button
+                key={val}
+                className={`touch-btn compact ${!shell.autoUiScale && Math.abs(liveUiScale - val) < 0.03 ? 'primary' : ''}`}
+                style={{ minHeight: u(34), padding: `0 ${u(4)}`, fontSize: u(12) }}
+                onClick={() => {
+                  onPreviewUiScale(val)
+                  setDraft((prev) => ({
+                    ...prev,
+                    dock: { ...prev.dock, autoUiScale: false, uiScale: val }
+                  }))
+                  void onCommitUiScale(val)
+                }}
+              >
+                {val.toFixed(2).replace(/\.00$/, '.0')}×
+              </button>
+            ))}
+            <button
+              className={`touch-btn compact ${shell.autoUiScale ? 'emerald' : ''}`}
+              style={{ minHeight: u(34), padding: `0 ${u(4)}`, fontSize: u(12) }}
+              onClick={() => {
+                setDraft((prev) => ({
+                  ...prev,
+                  dock: { ...prev.dock, autoUiScale: !shell.autoUiScale }
+                }))
+                void onToggleAutoUiScale(!shell.autoUiScale)
+              }}
+            >
+              自动
+            </button>
+          </div>
+          <div className="settings-label" style={{ opacity: 0.85 }}>
+            矢量独立缩放，不影响右侧 QQ / 画中画 / Agent 的 1:1 物理像素吸附精度；亦可用 Ctrl + +/-/0 快捷微调。
+          </div>
+        </div>
+
         {/* 1. Home Assistant API */}
         <div className="settings-group">
           <div className="settings-group-title">
@@ -113,7 +206,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               <button
                 key={p}
                 className={`segmented-btn ${homeState.connection.activeProvider === p ? 'active' : ''}`}
-                style={{ minHeight: 34, fontSize: 12 }}
+                style={{ minHeight: u(34), fontSize: u(12) }}
                 onClick={() => void onSwitchProvider(p)}
               >
                 {p === 'homeassistant' ? 'Home Assistant' : p === 'mijia' ? 'mijia-api' : '本地演示'}
@@ -280,14 +373,14 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
           <div className="segmented" style={{ padding: 3 }}>
             <button
               className={`segmented-btn ${shell.fitMode === 'fullscreen' ? 'active' : ''}`}
-              style={{ minHeight: 34, fontSize: 12 }}
+              style={{ minHeight: u(34), fontSize: u(12) }}
               onClick={() => onSetFitMode('fullscreen')}
             >
               全屏覆盖任务栏
             </button>
             <button
               className={`segmented-btn ${shell.fitMode === 'workArea' ? 'active' : ''}`}
-              style={{ minHeight: 34, fontSize: 12 }}
+              style={{ minHeight: u(34), fontSize: u(12) }}
               onClick={() => onSetFitMode('workArea')}
             >
               保留任务栏工作区
@@ -311,7 +404,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               <button
                 key={val}
                 className={`touch-btn compact ${draft.dock.layoutOverride === val ? 'primary' : ''}`}
-                style={{ minHeight: 34, padding: '0 4px', fontSize: 12 }}
+                style={{ minHeight: u(34), padding: `0 ${u(4)}`, fontSize: u(12) }}
                 onClick={() =>
                   setDraft((prev) => ({
                     ...prev,

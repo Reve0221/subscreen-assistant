@@ -16,7 +16,7 @@ import type {
   SmartHomeProviderId,
   WindowCandidate
 } from '@shared/contracts'
-import { resolveLayoutProfile } from '@shared/layout'
+import { clampUiScale, resolveLayoutProfile } from '@shared/layout'
 import { AgentColumn } from './features/agents/AgentColumn'
 import { AppLauncherDrawer } from './features/apps/AppLauncherDrawer'
 import { SharedControlDeck } from './features/dashboard/SharedControlDeck'
@@ -36,6 +36,8 @@ const DEFAULT_SHELL: ShellState = {
   dimmed: false,
   touchLocked: false,
   uiScale: 1,
+  autoUiScale: true,
+  recommendedUiScale: 1,
   shortcuts: {
     qqToggle: 'Ctrl+Alt+Q',
     pipToggle: 'Ctrl+Alt+V',
@@ -107,6 +109,8 @@ const DEFAULT_PREFS: AppPreferences = {
   dock: {
     autoSnapQq: true,
     layoutOverride: 'auto',
+    autoUiScale: true,
+    uiScale: 1,
     qqShortcut: 'Ctrl+Alt+Q',
     pipShortcut: 'Ctrl+Alt+V',
     agentShortcut: 'Ctrl+Alt+A'
@@ -120,10 +124,12 @@ export default function App(): React.ReactElement {
   const [agents, setAgents] = useState<AgentSession[]>([])
   const [homeState, setHomeState] = useState<HomeStateSnapshot>(DEFAULT_HOME)
   const [quickApps, setQuickApps] = useState<QuickAppItem[]>([])
+  const [agentApps, setAgentApps] = useState<QuickAppItem[]>([])
   const [preferences, setPreferences] = useState<AppPreferences>(DEFAULT_PREFS)
-  const [leftDrawer, setLeftDrawer] = useState<'none' | 'home' | 'apps' | 'settings'>('none')
+  const [leftDrawer, setLeftDrawer] = useState<'none' | 'home' | 'apps' | 'agentApps' | 'settings'>('none')
   const [busyEntities, setBusyEntities] = useState<Set<string>>(() => new Set())
   const [toast, setToast] = useState<string | null>(null)
+  const [liveUiScale, setLiveUiScale] = useState(1)
   const [viewport, setViewport] = useState(() => ({
     width: window.innerWidth || 1920,
     height: window.innerHeight || 1080
@@ -133,6 +139,43 @@ export default function App(): React.ReactElement {
   const showToast = useCallback((message: string) => {
     setToast(message)
   }, [])
+
+  // Keep live UI scale synced from shell state (and apply CSS vars synchronously without fighting !important)
+  useEffect(() => {
+    setLiveUiScale(shell.uiScale || 1)
+  }, [shell.uiScale])
+
+  useEffect(() => {
+    const scaleStr = String(clampUiScale(liveUiScale))
+    document.documentElement.style.setProperty('--ui-scale', scaleStr)
+    document.documentElement.style.setProperty('--s', scaleStr)
+  }, [liveUiScale])
+
+  // Keyboard shortcuts: Ctrl + = / - / 0 adjust vector UI scale without breaking Win32 DIP coords
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (!e.ctrlKey || e.altKey || e.metaKey) return
+      if (e.key === '=' || e.key === '+') {
+        e.preventDefault()
+        const next = clampUiScale(liveUiScale + 0.1)
+        setLiveUiScale(next)
+        void window.assistant?.shell.setUiScale(next)
+        showToast(`UI 缩放：${next.toFixed(2)}×`)
+      } else if (e.key === '-') {
+        e.preventDefault()
+        const next = clampUiScale(liveUiScale - 0.1)
+        setLiveUiScale(next)
+        void window.assistant?.shell.setUiScale(next)
+        showToast(`UI 缩放：${next.toFixed(2)}×`)
+      } else if (e.key === '0') {
+        e.preventDefault()
+        void window.assistant?.shell.setAutoUiScale(true)
+        showToast(`UI 缩放已重置为高 DPI 自动（${shell.recommendedUiScale.toFixed(2)}×）`)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [liveUiScale, shell.recommendedUiScale, showToast])
 
   useEffect(() => {
     const onResize = (): void => {
@@ -158,6 +201,7 @@ export default function App(): React.ReactElement {
     void api.agents.list().then(setAgents)
     void api.home.getState().then(setHomeState)
     void api.apps.list().then(setQuickApps)
+    void api.agentApps.list().then(setAgentApps)
     void api.settings.get().then(setPreferences)
 
     const unsubs = [
@@ -404,6 +448,21 @@ export default function App(): React.ReactElement {
     [showToast]
   )
 
+  const handleCommitUiScale = useCallback(async (scale: number) => {
+    const clamped = clampUiScale(scale)
+    setLiveUiScale(clamped)
+    const next = await window.assistant?.shell.setUiScale(clamped)
+    if (next) setShell(next)
+  }, [])
+
+  const handleToggleAutoUiScale = useCallback(async (enabled: boolean) => {
+    const next = await window.assistant?.shell.setAutoUiScale(enabled)
+    if (next) {
+      setShell(next)
+      setLiveUiScale(next.uiScale)
+    }
+  }, [])
+
   const handleSavePreferences = useCallback(
     async (next: AppPreferences) => {
       if (!window.assistant) return
@@ -442,6 +501,23 @@ export default function App(): React.ReactElement {
     [quickApps, showToast]
   )
 
+  const handleSaveAgentApps = useCallback(async (items: QuickAppItem[]) => {
+    if (!window.assistant) return
+    const saved = await window.assistant.agentApps.save(items)
+    setAgentApps(saved)
+  }, [])
+
+  const handleLaunchAgentApp = useCallback(
+    async (id: string) => {
+      if (!window.assistant) return
+      const target = agentApps.find((a) => a.id === id)
+      const res = await window.assistant.agentApps.launch(id)
+      if (res.ok) showToast(`正在启动：${target?.label ?? 'AI Agent'}`)
+      else showToast(`启动失败：${res.error ?? '请检查路径或网址'}`)
+    },
+    [agentApps, showToast]
+  )
+
   const haRows = Math.max(1, Math.ceil(homeState.tiles.length / 2))
   const appRows = Math.max(1, Math.ceil(quickApps.length / 2))
   const sharedMaxRows = Math.max(4, profile.sharedMaxRows)
@@ -472,6 +548,7 @@ export default function App(): React.ReactElement {
       />
     ) : leftDrawer === 'apps' ? (
       <AppLauncherDrawer
+        mode="apps"
         items={quickApps}
         maxApps={maxQuickApps}
         sharedUsedRows={sharedUsedRows}
@@ -483,14 +560,32 @@ export default function App(): React.ReactElement {
           window.assistant?.apps.discoverShortcuts() ?? Promise.resolve([])
         }
       />
-    ) : leftDrawer === 'settings' ? (
-      <SettingsDrawer
-        shell={shell}
-        homeState={homeState}
-        preferences={preferences}
+    ) : leftDrawer === 'agentApps' ? (
+      <AppLauncherDrawer
+        mode="agents"
+        items={agentApps}
+        maxApps={12}
+        sharedUsedRows={0}
+        sharedMaxRows={0}
         onClose={() => setLeftDrawer('none')}
-        onSavePreferences={handleSavePreferences}
-        onConfigureHa={handleConfigureHa}
+        onSave={(items) => void handleSaveAgentApps(items)}
+        onBrowseFile={() => window.assistant?.apps.browseFile() ?? Promise.resolve(null)}
+        onDiscoverShortcuts={() =>
+          window.assistant?.apps.discoverShortcuts() ?? Promise.resolve([])
+        }
+      />
+    ) : leftDrawer === 'settings' ? (
+        <SettingsDrawer
+          shell={shell}
+          liveUiScale={liveUiScale}
+          homeState={homeState}
+          preferences={preferences}
+          onClose={() => setLeftDrawer('none')}
+          onSavePreferences={handleSavePreferences}
+          onPreviewUiScale={setLiveUiScale}
+          onCommitUiScale={handleCommitUiScale}
+          onToggleAutoUiScale={handleToggleAutoUiScale}
+          onConfigureHa={handleConfigureHa}
         onClearHaToken={handleClearHaToken}
         onSwitchProvider={handleSwitchProvider}
         onSetDisplay={(id) => void window.assistant?.shell.setDisplay(id)}
@@ -536,11 +631,14 @@ export default function App(): React.ReactElement {
   const agentProps = {
     expandMode: profile.agentExpandMode,
     sessions: agents,
+    agentApps,
     activeAgentHwnd: dock.agentWindow?.hwnd ?? null,
     shortcutLabel: shell.shortcuts.agentToggle,
     onDockAgent: (hwnd: string) => void handleAttachAgent(hwnd),
     onFocus: (id: string) => void handleFocusAgent(id),
-    onOpenLink: (url: string) => void window.assistant?.agents.openLink(url)
+    onOpenLink: (url: string) => void window.assistant?.agents.openLink(url),
+    onLaunchAgentApp: (id: string) => void handleLaunchAgentApp(id),
+    onOpenAgentAppsDrawer: () => setLeftDrawer((d) => (d === 'agentApps' ? 'none' : 'agentApps'))
   }
 
   const rightSlotNode = (extraClass = '') => (

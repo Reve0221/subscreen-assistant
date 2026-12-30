@@ -5,7 +5,21 @@ import type { DiscoveredShortcut, QuickAppIcon, QuickAppItem } from '../../share
 import { readJson, writeJson } from '../storage'
 
 const appsFile = 'quick-apps.json'
+const agentAppsFile = 'agent-apps.json'
 const validIcons = new Set<QuickAppIcon>(['game', 'app', 'code', 'browser', 'chat', 'music', 'tool'])
+
+const DEFAULT_AGENT_PRESETS: {
+  label: string
+  match: RegExp
+  fallbackUrl?: string
+  icon: QuickAppIcon
+}[] = [
+  { label: 'T3 Code', match: /\bt3[\s-]*code\b/i, icon: 'code' },
+  { label: 'ChatGPT', match: /\bchatgpt\b/i, fallbackUrl: 'https://chatgpt.com/', icon: 'chat' },
+  { label: 'Antigravity', match: /\bantigravity\b/i, icon: 'code' },
+  { label: 'Gemini', match: /\bgemini\b/i, fallbackUrl: 'https://gemini.google.com/', icon: 'browser' },
+  { label: 'DSH', match: /\b(dsh|deepseek[\s-]*harness)\b/i, icon: 'tool' }
+]
 
 function guessIcon(name: string, target: string): QuickAppIcon {
   const s = (name + ' ' + target).toLowerCase()
@@ -71,14 +85,15 @@ function scanShortcutDir(
 
 export class LauncherService {
   private items: QuickAppItem[]
+  private agentItems: QuickAppItem[]
 
   constructor(private win: BrowserWindow) {
+    const discovered = this.discoverShortcuts()
     const saved = readJson<QuickAppItem[] | null>(appsFile, null)
     if (Array.isArray(saved)) {
       this.items = this.sanitize(saved)
     } else {
       // Seed up to 4 real shortcuts (2x2 default) from user's desktop/start menu
-      const discovered = this.discoverShortcuts()
       const preferred = [
         ...discovered.filter(d => d.suggestedIcon === 'game'),
         ...discovered.filter(d => d.suggestedIcon === 'browser' || d.suggestedIcon === 'code'),
@@ -98,6 +113,31 @@ export class LauncherService {
       }))
       writeJson(appsFile, this.items)
     }
+
+    const savedAgents = readJson<QuickAppItem[] | null>(agentAppsFile, null)
+    if (Array.isArray(savedAgents)) {
+      this.agentItems = this.sanitize(savedAgents)
+    } else {
+      this.agentItems = this.seedDefaultAgents(discovered)
+      writeJson(agentAppsFile, this.agentItems)
+    }
+  }
+
+  private seedDefaultAgents(discovered: DiscoveredShortcut[]): QuickAppItem[] {
+    const seeded: QuickAppItem[] = []
+    for (const preset of DEFAULT_AGENT_PRESETS) {
+      const hit = discovered.find(d => preset.match.test(d.label))
+      const target = hit?.target ?? preset.fallbackUrl
+      if (!target) continue
+      seeded.push({
+        id: `agent-init-${seeded.length}`,
+        label: preset.label,
+        target,
+        icon: preset.icon,
+        order: seeded.length
+      })
+    }
+    return seeded
   }
 
   private sanitize(raw: QuickAppItem[]): QuickAppItem[] {
@@ -132,6 +172,16 @@ export class LauncherService {
     this.items = this.sanitize(items)
     writeJson(appsFile, this.items)
     return this.items
+  }
+
+  listAgents(): QuickAppItem[] {
+    return this.agentItems
+  }
+
+  saveAgents(items: QuickAppItem[]): QuickAppItem[] {
+    this.agentItems = this.sanitize(items)
+    writeJson(agentAppsFile, this.agentItems)
+    return this.agentItems
   }
 
   discoverShortcuts(): DiscoveredShortcut[] {
@@ -174,8 +224,7 @@ export class LauncherService {
     }
   }
 
-  async launch(id: string): Promise<{ ok: boolean; error?: string }> {
-    const item = this.items.find(a => a.id === id)
+  private async openItem(item: QuickAppItem | undefined): Promise<{ ok: boolean; error?: string }> {
     if (!item) return { ok: false, error: '未找到该快捷项' }
     const target = item.target.trim()
     try {
@@ -192,5 +241,13 @@ export class LauncherService {
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : '启动失败' }
     }
+  }
+
+  async launch(id: string): Promise<{ ok: boolean; error?: string }> {
+    return this.openItem(this.items.find(a => a.id === id))
+  }
+
+  async launchAgent(id: string): Promise<{ ok: boolean; error?: string }> {
+    return this.openItem(this.agentItems.find(a => a.id === id))
   }
 }

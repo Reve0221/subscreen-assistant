@@ -4,7 +4,7 @@ import {
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { IPC, type AssistantApi, type ShellState } from '../shared/contracts'
-import { resolveLayoutProfile } from '../shared/layout'
+import { clampUiScale, recommendUiScale, resolveLayoutProfile } from '../shared/layout'
 import { AgentService } from './agents/agent-service'
 import { LauncherService } from './apps/launcher-service'
 import { DisplayService } from './display/display-service'
@@ -118,7 +118,21 @@ function start(): void {
   const launcher = new LauncherService(win)
   dock.setAutoSnapQq(initialPrefs.dock.autoSnapQq)
   let shortcuts = dock.registerShortcuts(initialPrefs.dock)
-  const settings = { dimmed: false, touchLocked: false, uiScale: 1 }
+  const settings = {
+    dimmed: false,
+    touchLocked: false,
+    autoUiScale: initialPrefs.dock.autoUiScale,
+    recommendedUiScale: recommendUiScale(layout.viewportDip.width, layout.viewportDip.height),
+    uiScale: initialPrefs.dock.autoUiScale
+      ? recommendUiScale(layout.viewportDip.width, layout.viewportDip.height)
+      : clampUiScale(initialPrefs.dock.uiScale)
+  }
+  const syncScale = () => {
+    const cur = settingsStore.get().dock
+    settings.autoUiScale = cur.autoUiScale
+    settings.recommendedUiScale = recommendUiScale(layout.viewportDip.width, layout.viewportDip.height)
+    settings.uiScale = cur.autoUiScale ? settings.recommendedUiScale : clampUiScale(cur.uiScale)
+  }
   const getShell = (): ShellState => ({
     ...settings, ...layout, shortcuts, displays: display.list(), targetDisplayId: display.target.id,
     fitMode: display.fitMode, alwaysOnTop: win.isAlwaysOnTop()
@@ -151,13 +165,9 @@ function start(): void {
   function fit(): ShellState {
     win.setBounds(display.bounds)
     layout = syncLayout()
+    syncScale()
     updateTray()
     return changed()
-  }
-  let cssKey: string | undefined
-  async function applyScale(): Promise<void> {
-    if (cssKey) await win.webContents.removeInsertedCSS(cssKey)
-    cssKey = await win.webContents.insertCSS(':root { --ui-scale: ' + settings.uiScale + ' !important; }')
   }
 
   const handlers: Handlers = {
@@ -173,9 +183,23 @@ function start(): void {
       },
       setDimmed(value) { settings.dimmed = value === true; return changed() },
       setTouchLocked(value) { settings.touchLocked = value === true; return changed() },
-      async setUiScale(scale) {
-        if (Number.isFinite(scale)) settings.uiScale = Math.min(2, Math.max(0.5, scale))
-        await applyScale()
+      setUiScale(scale) {
+        const nextScale = clampUiScale(scale)
+        const cur = settingsStore.get()
+        settingsStore.save({
+          ...cur,
+          dock: { ...cur.dock, autoUiScale: false, uiScale: nextScale }
+        })
+        syncScale()
+        return changed()
+      },
+      setAutoUiScale(enabled) {
+        const cur = settingsStore.get()
+        settingsStore.save({
+          ...cur,
+          dock: { ...cur.dock, autoUiScale: enabled === true }
+        })
+        syncScale()
         return changed()
       },
       quit() {
@@ -239,6 +263,7 @@ function start(): void {
       save: prefs => {
         const saved = settingsStore.save(prefs)
         if (saved.dock.layoutOverride !== layout.layoutOverride) layout = syncLayout()
+        syncScale()
         agents.reconfigureWebhook(saved.agent.webhookEnabled, saved.agent.webhookPort)
         dock.setAutoSnapQq(saved.dock.autoSnapQq)
         shortcuts = dock.registerShortcuts(saved.dock)
@@ -253,6 +278,11 @@ function start(): void {
       browseFile: () => launcher.browseFile(),
       discoverShortcuts: () => launcher.discoverShortcuts()
     },
+    agentApps: {
+      list: () => launcher.listAgents(),
+      save: items => launcher.saveAgents(items),
+      launch: id => launcher.launchAgent(id)
+    },
     media: { send: command => ({ ok: sendMediaKey(command) }) }
   }
   const routes = {
@@ -263,6 +293,7 @@ function start(): void {
     [IPC.SHELL_SET_DIMMED]: handlers.shell.setDimmed,
     [IPC.SHELL_SET_TOUCH_LOCKED]: handlers.shell.setTouchLocked,
     [IPC.SHELL_SET_UI_SCALE]: handlers.shell.setUiScale,
+    [IPC.SHELL_SET_AUTO_UI_SCALE]: handlers.shell.setAutoUiScale,
     [IPC.SHELL_QUIT]: handlers.shell.quit,
     [IPC.DOCK_GET_STATE]: handlers.dock.getState,
     [IPC.DOCK_SET_MODE]: handlers.dock.setMode,
@@ -301,6 +332,9 @@ function start(): void {
     [IPC.APPS_LAUNCH]: handlers.apps.launch,
     [IPC.APPS_BROWSE]: handlers.apps.browseFile,
     [IPC.APPS_DISCOVER]: handlers.apps.discoverShortcuts,
+    [IPC.AGENT_APPS_LIST]: handlers.agentApps.list,
+    [IPC.AGENT_APPS_SAVE]: handlers.agentApps.save,
+    [IPC.AGENT_APPS_LAUNCH]: handlers.agentApps.launch,
     [IPC.MEDIA_COMMAND]: handlers.media.send
   } satisfies Record<Request, (...args: never[]) => unknown>
   const expected = new URL(rendererUrl)
@@ -341,8 +375,7 @@ function start(): void {
     changed()
   })
   win.webContents.on('did-finish-load', () => {
-    cssKey = undefined
-    if (settings.uiScale !== 1) void applyScale()
+    changed()
   })
   // Restore synchronously before Electron tears down the window or native services.
   let closing = false
